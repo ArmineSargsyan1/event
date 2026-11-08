@@ -177,6 +177,16 @@ Booking.init(
     modelName: "Booking",
     tableName: "bookings",
     underscored: true,
+
+    indexes: [
+      {
+        fields: ["room_id", "status", "check_in", "check_out"],
+        name: "booking_availability_idx"
+      },
+      {
+        fields: ["user_id"]
+      }
+    ]
   }
 );
 

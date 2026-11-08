@@ -3,34 +3,37 @@ import * as Models from "./models/index.js";
 
 (async () => {
   try {
+
     const list = [
       Models.User,
       Models.Newsletter,
       Models.Hotels,
       Models.Room,
-      Models.Restaurant,
 
-      Models.Reservation,
-
-      Models.HotelPhotos,
       Models.Amenity,
       Models.HotelAmenity,
       Models.RoomOption,
-      Models.Accessibility,
-      Models.RoomExtra,
       Models.RoomAmenities,
+      Models.RoomExtra,
+      Models.RoomOption,
+      Models.HotelPhotos,
+      Models.Accessibility,
+
+      Models.Restaurant,
+
+      Models.Booking,
+      Models.Reservation,
+
       Models.LocationPoint,
       Models.Reviews,
       Models.ReviewLiked,
       Models.ReviewReplies,
       Models.Photos,
       Models.Favorites,
-      Models.Booking,
       Models.BookingExtra,
       Models.StripeEventLog,
       Models.Attraction,
       Models.Landmarks,
-
 
       Models.Post,
       Models.Story,
@@ -54,8 +57,11 @@ import * as Models from "./models/index.js";
       Models.SupportMessage,
       Models.Dish,
       Models.MenuItem,
+
       Models.Order,
+      Models.CourierProfile,
       Models.OrderItem,
+      Models.Delivery
     ];
 
 
@@ -67,9 +73,8 @@ import * as Models from "./models/index.js";
 
 
     for (const model of list) {
-      await model.sync({alter: true});
+      // await model.sync({alter: true});
       console.log(`${model.name} synced successfully`);
-
 
     }
 

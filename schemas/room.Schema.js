@@ -388,6 +388,20 @@ export default {
   uploadRoomImagesSchema:{
     category: Joi.string().valid("Pool", "Cafe", "Restaurant", "Exterior", "Bathroom", "Bedrooms", "Kitchen", "Amenities").optional(),
     photos: Joi.any().optional()
-  }
+  },
+
+
+
+  getRoomGallery: {
+    params: Joi.object({
+      roomId: Joi.number().integer().positive().required()
+    }),
+
+    query: Joi.object({
+      category: Joi.string()
+        .valid( "Bathroom", "Bedroom", "Kitchen", "Amenities")
+        .optional()
+    })
+  },
 
 };

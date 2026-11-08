@@ -56,101 +56,499 @@ const getAvgRating = (hotel) => {
 };
 
 
+// export const getHotels = async (req, res, next) => {
+//   try {
+//     const {
+//       page = 1, limit = 10, search, city, property_class,
+//       amenities, type, stars, guestRating, minRating,
+//       minPrice, maxPrice, sort,
+//       priceRange, activeCategory, isGeoActive
+//     } = req.query;
+//
+//     const userId = req.userId || null;
+//     const pageNum = Number(page);
+//     const limitNum = Number(limit);
+//     const offset = (pageNum - 1) * limitNum;
+//
+//     const parsedAmenities = amenities?.length > 0
+//       ? String(amenities).split(",").map(Number)
+//       : [];
+//
+//     let hotelIds = null;
+//     if (parsedAmenities.length > 0) {
+//       const rows = await HotelAmenities.findAll({
+//         attributes: ["hotel_id"],
+//         where: { amenity_id: { [Op.in]: parsedAmenities } },
+//         group: ["hotel_id"],
+//         having: Sequelize.literal(`COUNT(DISTINCT amenity_id) = ${parsedAmenities.length}`),
+//       });
+//       hotelIds = rows.map((r) => r.hotel_id);
+//     }
+//
+//     const allowedPropertyClasses = ["hotel", "apartment", "resort", "villa"];
+//
+//     const where = {
+//       ...(hotelIds && { id: { [Op.in]: hotelIds } }),
+//       ...(search && { name: { [Op.like]: `%${search}%` } }),
+//       ...(city && { city }),
+//       ...(property_class && allowedPropertyClasses.includes(property_class) && { property_class }),
+//       ...(type && { hotel_category: type }),
+//       ...(minRating && { rating: { [Op.gte]: Number(minRating) } }),
+//       ...((minPrice || maxPrice) && {
+//         price_from: {
+//           ...(minPrice && { [Op.gte]: Number(minPrice) }),
+//           ...(maxPrice && { [Op.lte]: Number(maxPrice) }),
+//         },
+//       }),
+//       ...(priceRange && { price_range: priceRange }),
+//     };
+//
+//     const hotels = await Hotels.scope("withReviewStats").findAll({
+//       where,
+//       include: [
+//         {
+//           model: HotelPhotos,
+//           as: "images",
+//           attributes: ["id", "path", "is_main", "sort_order"],
+//           separate: true
+//         },
+//         {
+//           model: Amenity,
+//           as: "Amenities",
+//           through: { attributes: [] }
+//         }
+//       ],
+//       order: [
+//         [Sequelize.literal(`CASE WHEN featured = 1 AND featured_until > NOW() THEN 1 ELSE 0 END`), 'DESC'],
+//         ['rating', 'DESC']
+//       ],
+//       limit: limitNum,
+//       offset: offset,
+//       subQuery: true,
+//     });
+//
+//     let userFavorites = [];
+//     if (userId) {
+//       const favs = await Favorites.findAll({ where: { user_id: userId }, attributes: ["hotel_id"] });
+//       userFavorites = favs.map(f => f.hotel_id);
+//     }
+//
+//     const hotelReviewStatsMap = {};
+//     if (hotels.length > 0) {
+//       const activeHotelIds = hotels.map(h => h.id);
+//       const featuresResult = await sequelize.query(
+//         `
+//         SELECT r.hotel_id, rl.feature, COUNT(*) AS count
+//         FROM review_liked rl
+//         INNER JOIN reviews r ON rl.review_id = r.id
+//         WHERE r.hotel_id IN (:activeHotelIds)
+//         GROUP BY r.hotel_id, rl.feature
+//         `,
+//         { replacements: { activeHotelIds }, type: QueryTypes.SELECT }
+//       );
+//
+//       featuresResult.forEach(row => {
+//         if (!hotelReviewStatsMap[row.hotel_id]) {
+//           hotelReviewStatsMap[row.hotel_id] = {
+//             Pool: 0, Cafe: 0, Restaurant: 0, Exterior: 0, Bathroom: 0, Bedrooms: 0, Kitchen: 0, Amenities: 0
+//           };
+//         }
+//         if (hotelReviewStatsMap[row.hotel_id][row.feature] !== undefined) {
+//           hotelReviewStatsMap[row.hotel_id][row.feature] = Number(row.count);
+//         }
+//       });
+//     }
+//
+//     const currentDate = moment();
+//
+//     let enriched = hotels.map((hotel) => {
+//       let avgScore = Number(hotel.getDataValue("dynamic_rating") || 0);
+//       let totalReviews = Number(hotel.getDataValue("dynamic_review_count") || 0);
+//       const calculatedStars = typeof FileHelper !== "undefined" && FileHelper.getHotelStars ? FileHelper.getHotelStars(hotel) : 5;
+//
+//       const featureCounts = hotelReviewStatsMap[hotel.id] || {
+//         Pool: 0, Cafe: 0, Restaurant: 0, Exterior: 0, Bathroom: 0, Bedrooms: 0, Kitchen: 0, Amenities: 0
+//       };
+//
+//       let computedPriceRange = "$";
+//       if (hotel.price_from > 150) computedPriceRange = "$$$$";
+//       else if (hotel.price_from > 90) computedPriceRange = "$$$";
+//       else if (hotel.price_from > 40) computedPriceRange = "$$";
+//
+//       const isFeaturedActive =
+//         hotel.featured === true &&
+//         hotel.featured_until &&
+//         moment(hotel.featured_until).isAfter(currentDate);
+//
+//       if (isFeaturedActive) {
+//         avgScore = 9.5;
+//         if (totalReviews === 0) totalReviews = 9;
+//       }
+//
+//       return {
+//         id: hotel.id,
+//         name: hotel.name,
+//         city: hotel.city,
+//         country: hotel.country,
+//         address: hotel.address,
+//         description: hotel.description || "Welcome to our premium property.",
+//         property_class: hotel.property_class,
+//         hotel_category: hotel.hotel_category,
+//         price_range: hotel.price_range || computedPriceRange,
+//         lat: hotel.lat,
+//         lon: hotel.lon,
+//         views: hotel.views || 0,
+//         price_from: hotel.price_from || 50,
+//         currency: hotel.currency || "USD",
+//         featured: hotel.featured,
+//         images: hotel.images || [],
+//         Amenities: hotel.Amenities || [],
+//         starsComputed: calculatedStars,
+//         review_count: totalReviews,
+//         rating_sum: hotel.rating_sum,
+//         favorite: userFavorites.includes(hotel.id),
+//         reviewStats: {
+//           total: totalReviews,
+//           avgScore: Number(avgScore.toFixed(1)),
+//           ...featureCounts
+//         },
+//         typeScore: typeof scoreHotelByType === "function" ? scoreHotelByType(hotel.toJSON(), type) : 0
+//       };
+//     });
+//
+//
+//
+//     let bundledRestaurants = [];
+//     let restaurantSliderTexts = {
+//       title: "Trending Restaurants Nearby",
+//       subtitle: "Discover the finest luxury dining venues with exclusive offers."
+//     };
+//
+//     if (enriched && enriched.length > 0) {
+//       const restaurantWhereCondition = {};
+//
+//       const currentCity = enriched[0]?.city;
+//       if (currentCity && !isGeoActive) {
+//         restaurantWhereCondition.city = currentCity;
+//       }
+//
+//       const activePrice = priceRange || enriched[0]?.price_range;
+//       const isLuxurySegment = activePrice === '$$$' || activePrice === '$$$$';
+//
+//       if (isLuxurySegment) {
+//         restaurantWhereCondition.category = { [Op.in]: ['luxury', 'romantic'] };
+//         restaurantWhereCondition.priceRange = { [Op.in]: ['$$$', '$$$$'] };
+//       } else {
+//         restaurantWhereCondition.category = { [Op.in]: ['family', 'business', 'wellness'] };
+//         restaurantWhereCondition.priceRange = { [Op.in]: ['$', '$$'] };
+//       }
+//
+//       if (activeCategory) {
+//         switch (activeCategory.toLowerCase()) {
+//           case 'luxury':
+//             restaurantWhereCondition.category = 'luxury';
+//             break;
+//           case 'family':
+//             restaurantWhereCondition.category = 'family';
+//             break;
+//           case 'romantic':
+//             restaurantWhereCondition.category = 'romantic';
+//             break;
+//           case 'business':
+//             restaurantWhereCondition.category = 'business';
+//             break;
+//           case 'wellness':
+//             restaurantWhereCondition.category = 'wellness';
+//             break;
+//         }
+//       }
+//
+//       if (typeof Restaurant !== "undefined" && Restaurant !== null) {
+//         const rawRestaurants = await Restaurant.findAll({
+//           where: restaurantWhereCondition,
+//           attributes: ["id", "name", "city", "address", "cuisineType", "category", "priceRange", "image"],
+//           limit: 6
+//         });
+//
+//         bundledRestaurants = rawRestaurants.map(r => {
+//           const rJson = r.toJSON();
+//           return {
+//             id: rJson.id,
+//             name: rJson.name,
+//             city: rJson.city,
+//             address: rJson.address,
+//             cuisine: rJson.cuisineType || "International",
+//             restaurant_category: rJson.category,
+//             images: rJson.image ? { path: rJson.image } : null,
+//             rating: rJson.rating || 4.5,
+//             price_average: rJson.priceRange === '$$$$' ? 45 :
+//               rJson.priceRange === '$$$'  ? 25 :
+//                 rJson.priceRange === '$$'   ? 15 : 8,
+//             currency: rJson.currency || "USD"
+//           };
+//         });
+//       }
+//
+//       const cityNameEn = isGeoActive ? "Nearby Your Location" : (currentCity || "Your Stay");
+//       restaurantSliderTexts.title = `Trending Dining in ${cityNameEn}`;
+//
+//       if (activeCategory) {
+//         restaurantSliderTexts.title = `Handpicked Dining for Your Taste`;
+//         restaurantSliderTexts.subtitle = `Since you are exploring ${activeCategory} stays, here are the best matching restaurants in ${cityNameEn}.`;
+//       }
+//     }
+//
+//
+//     const facets = await Amenity.findAll({
+//       attributes: [
+//         "id", "name", "category",
+//         [Sequelize.fn("COUNT", Sequelize.col("Hotels.id")), "count"],
+//       ],
+//       include: [{ model: Hotels, attributes: [], through: { attributes: [] } }],
+//       group: ["Amenity.id"],
+//     });
+//
+//     const totalCount = await Hotels.count({ where });
+//
+//
+//     return res.status(200).json({
+//       status: "success",
+//       data: enriched,
+//       filteredRestaurants: bundledRestaurants,
+//       restaurantSliderTexts,
+//       facets,
+//       pagination: {
+//         total: totalCount,
+//         page: pageNum,
+//         pages: Math.ceil(totalCount / limitNum),
+//       },
+//     });
+//
+//   } catch (error) {
+//     console.error(" ERROR IN getHotels:", error.message);
+//     next(error);
+//   }
+// };
+
+
+// ======================================================
+// GET HOTELS
+// ======================================================
+
+
 export const getHotels = async (req, res, next) => {
+  console.log(req.query);
   try {
+    // ==================================================
+    // QUERY & PAGINATION
+    // ==================================================
+    const query = req.query;
     const {
-      page = 1, limit = 10, search, city, property_class,
-      amenities, type, stars, guestRating, minRating,
-      minPrice, maxPrice, sort,
-      priceRange, activeCategory, isGeoActive
-    } = req.query;
+      search, city, property_class, amenities, type, stars,
+      guestRating, minRating, minPrice, maxPrice, sort,
+      priceRange, activeCategory, isGeoActive, checkIn, checkOut, guests
+    } = query;
 
-    const userId = req.userId || null;
-    const pageNum = Number(page);
-    const limitNum = Number(limit);
+    const pageNum = Math.max(Number(query.page || 1), 1);
+    const limitNum = Math.min(Math.max(Number(query.limit || 5), 1), 100);
     const offset = (pageNum - 1) * limitNum;
+    const userId = req.userId;
 
-    const parsedAmenities = amenities?.length > 0
-      ? String(amenities).split(",").map(Number)
-      : [];
+    const where = {};
 
-    let hotelIds = null;
-    if (parsedAmenities.length > 0) {
-      const rows = await HotelAmenities.findAll({
-        attributes: ["hotel_id"],
-        where: { amenity_id: { [Op.in]: parsedAmenities } },
-        group: ["hotel_id"],
-        having: Sequelize.literal(`COUNT(DISTINCT amenity_id) = ${parsedAmenities.length}`),
-      });
-      hotelIds = rows.map((r) => r.hotel_id);
+    // ==================================================
+    // SEARCH & CITY (SQL LEVEL)
+    // ==================================================
+    if (search) {
+      const searchValue = String(search).trim();
+      if (searchValue) {
+        where[Op.or] = [
+          {name: {[Op.like]: `%${searchValue}%`}},
+          {city: {[Op.like]: `%${searchValue}%`}},
+          {address: {[Op.like]: `%${searchValue}%`}},
+        ];
+      }
     }
 
-    const allowedPropertyClasses = ["hotel", "apartment", "resort", "villa"];
+    if (city) {
+      const cityValue = String(city).trim();
+      if (cityValue) {
+        where.city = {[Op.like]: cityValue};
+      }
+    }
 
-    const where = {
-      ...(hotelIds && { id: { [Op.in]: hotelIds } }),
-      ...(search && { name: { [Op.like]: `%${search}%` } }),
-      ...(city && { city }),
-      ...(property_class && allowedPropertyClasses.includes(property_class) && { property_class }),
-      ...(type && { hotel_category: type }),
-      ...(minRating && { rating: { [Op.gte]: Number(minRating) } }),
-      ...((minPrice || maxPrice) && {
-        price_from: {
-          ...(minPrice && { [Op.gte]: Number(minPrice) }),
-          ...(maxPrice && { [Op.lte]: Number(maxPrice) }),
+    if (property_class) where.property_class = property_class;
+    if (type) where.hotel_category = type;
+
+    // STARS FILTER
+    if (stars !== undefined && stars !== "") {
+      where.stars = Number(stars);
+    }
+
+    // RATING & PRICE
+    const ratingValues = [];
+    if (minRating !== undefined && minRating !== "") ratingValues.push(Number(minRating));
+    if (guestRating !== undefined && guestRating !== "") ratingValues.push(Number(guestRating));
+
+    if (ratingValues.length > 0) {
+      where.rating = {[Op.gte]: Math.max(...ratingValues)};
+    }
+
+    if (minPrice !== undefined || maxPrice !== undefined) {
+      where.price_from = {};
+      if (minPrice !== undefined && minPrice !== "") where.price_from[Op.gte] = Number(minPrice);
+      if (maxPrice !== undefined && maxPrice !== "") where.price_from[Op.lte] = Number(maxPrice);
+    }
+
+    if (priceRange) where.price_range = priceRange;
+
+    // AMENITIES FILTER (STRICT MATCH)
+
+    let parsedAmenities = [];
+    if (amenities) {
+      parsedAmenities = Array.isArray(amenities)
+        ? amenities.map(Number).filter(Number.isFinite)
+        : String(amenities).split(",").map(Number).filter(Number.isFinite);
+      parsedAmenities = [...new Set(parsedAmenities)];
+    }
+
+    if (parsedAmenities.length > 0) {
+      const amenityRows = await HotelAmenities.findAll({
+        attributes: ["hotel_id"],
+        where: {amenity_id: {[Op.in]: parsedAmenities}},
+        group: ["hotel_id"],
+        having: Sequelize.literal(`COUNT(DISTINCT amenity_id) = ${parsedAmenities.length}`),
+        raw: true
+      });
+
+      const amenityHotelIds = amenityRows.map(row => Number(row.hotel_id));
+      if (amenityHotelIds.length === 0) return sendEmptyResponse(res, pageNum);
+      where.id = {[Op.in]: amenityHotelIds};
+    }
+
+    // ==================================================
+    // AVAILABILITY (CHECK-IN / CHECK-OUT)
+    // ==================================================
+    if (checkIn && checkOut) {
+      const requestedGuests = Number(guests || 1);
+      const activeRooms = await Room.findAll({
+        attributes: ["id", "hotel_id"],
+        where: {status: "active", max_guests: {[Op.gte]: requestedGuests}},
+        raw: true,
+      });
+
+      if (activeRooms.length === 0) return sendEmptyResponse(res, pageNum);
+      const roomIds = activeRooms.map(room => room.id);
+
+      const bookedRooms = await Booking.findAll({
+        attributes: ["room_id"],
+        where: {
+          room_id: {[Op.in]: roomIds},
+          status: {[Op.in]: ["pending", "confirmed"]},
+          check_in: {[Op.lt]: checkOut},
+          check_out: {[Op.gt]: checkIn},
         },
+        group: ["room_id"],
+        raw: true,
+      });
+
+      const bookedRoomIds = new Set(bookedRooms.map(b => Number(b.room_id)));
+      const availableRoomIds = roomIds.filter(id => !bookedRoomIds.has(Number(id)));
+      const availableHotelIds = [...new Set(
+        activeRooms.filter(r => availableRoomIds.includes(Number(r.id))).map(r => Number(r.hotel_id))
+      )];
+
+      if (availableHotelIds.length === 0) return sendEmptyResponse(res, pageNum);
+
+      if (where.id?.[Op.in]) {
+        const intersection = where.id[Op.in].map(Number).filter(id => availableHotelIds.includes(id));
+        where.id = {[Op.in]: intersection};
+      } else {
+        where.id = {[Op.in]: availableHotelIds};
+      }
+    }
+
+    // ==================================================
+    // ORDERING
+    // ==================================================
+    const featuredLiteral = Sequelize.literal(`CASE WHEN featured = 1 AND featured_until > NOW() THEN 1 ELSE 0 END`);
+    let order = [[featuredLiteral, "DESC"], ["rating", "DESC"]];
+
+    if (sort === "low") order = [[featuredLiteral, "DESC"], ["price_from", "ASC"]];
+    else if (sort === "high") order = [[featuredLiteral, "DESC"], ["price_from", "DESC"]];
+    else if (sort === "rating") order = [[featuredLiteral, "DESC"], ["rating", "DESC"], ["review_count", "DESC"]];
+
+    // ==================================================
+    // MAIN FETCH & COUNT (RUNNING PARALLEL)
+    // ==================================================
+    const [hotels, totalCount] = await Promise.all([
+      Hotels.scope("withReviewStats").findAll({
+        where,
+        include: [
+          {
+            model: HotelPhotos,
+            as: 'images',
+            attributes: ['id', 'path', 'is_main', 'sort_order', 'category'], // Վերցնում ենք միայն անհրաժեշտ դաշտերը
+            where: {
+              is_main: true,
+              room_id: null // Ապահովում է, որ սենյակի նկար չլինի
+            },
+            required: false, // Թույլ է տալիս բերել հյուրանոցը, նույնիսկ եթե նկար չունի
+            separate: true,  // Օգտագործվում է limit-ի ճիշտ աշխատանքի համար (խուսափում է SQL join-ի խնդիրներից)
+            limit: 1         // Վերցնում է միայն 1 գլխավոր նկար
+          },
+
+
+          {
+            model: Amenity,
+            as: "Amenities",
+            through: {attributes: []},
+          }
+        ],
+
+
+
+
+        order,
+        limit: limitNum,
+        offset,
+        subQuery: true,
       }),
-      ...(priceRange && { price_range: priceRange }),
-    };
+      Hotels.count({where})
+    ]);
 
-    const hotels = await Hotels.scope("withReviewStats").findAll({
-      where,
-      include: [
-        {
-          model: HotelPhotos,
-          as: "images",
-          attributes: ["id", "path", "is_main", "sort_order"],
-          separate: true
-        },
-        {
-          model: Amenity,
-          as: "Amenities",
-          through: { attributes: [] }
-        }
-      ],
-      order: [
-        [Sequelize.literal(`CASE WHEN featured = 1 AND featured_until > NOW() THEN 1 ELSE 0 END`), 'DESC'],
-        ['rating', 'DESC']
-      ],
-      limit: limitNum,
-      offset: offset,
-      subQuery: true,
-    });
-
+    // ==================================================
+    // FAVORITES & REVIEW STATS MAP
+    // ==================================================
     let userFavorites = [];
     if (userId) {
-      const favs = await Favorites.findAll({ where: { user_id: userId }, attributes: ["hotel_id"] });
-      userFavorites = favs.map(f => f.hotel_id);
+      const favorites = await Favorites.findAll({where: {user_id: userId}, attributes: ["hotel_id"], raw: true});
+      userFavorites = favorites.map(item => Number(item.hotel_id));
     }
 
     const hotelReviewStatsMap = {};
     if (hotels.length > 0) {
       const activeHotelIds = hotels.map(h => h.id);
       const featuresResult = await sequelize.query(
-        `
-        SELECT r.hotel_id, rl.feature, COUNT(*) AS count 
-        FROM review_liked rl
-        INNER JOIN reviews r ON rl.review_id = r.id
-        WHERE r.hotel_id IN (:activeHotelIds)
-        GROUP BY r.hotel_id, rl.feature
-        `,
-        { replacements: { activeHotelIds }, type: QueryTypes.SELECT }
+        `SELECT r.hotel_id, rl.feature, COUNT(*) AS count 
+         FROM review_liked rl 
+         INNER JOIN reviews r ON rl.review_id = r.id 
+         WHERE r.hotel_id IN (:activeHotelIds) 
+         GROUP BY r.hotel_id, rl.feature`,
+        {replacements: {activeHotelIds}, type: QueryTypes.SELECT}
       );
 
       featuresResult.forEach(row => {
         if (!hotelReviewStatsMap[row.hotel_id]) {
           hotelReviewStatsMap[row.hotel_id] = {
-            Pool: 0, Cafe: 0, Restaurant: 0, Exterior: 0, Bathroom: 0, Bedrooms: 0, Kitchen: 0, Amenities: 0
+            Pool: 0,
+            Cafe: 0,
+            Restaurant: 0,
+            Exterior: 0,
+            Bathroom: 0,
+            Bedrooms: 0,
+            Kitchen: 0,
+            Amenities: 0
           };
         }
         if (hotelReviewStatsMap[row.hotel_id][row.feature] !== undefined) {
@@ -159,158 +557,157 @@ export const getHotels = async (req, res, next) => {
       });
     }
 
+    // ==================================================
+    // ENRICH DATA
+    // ==================================================
     const currentDate = moment();
-
-    let enriched = hotels.map((hotel) => {
+    const enriched = hotels.map(hotel => {
       let avgScore = Number(hotel.getDataValue("dynamic_rating") || 0);
       let totalReviews = Number(hotel.getDataValue("dynamic_review_count") || 0);
-      const calculatedStars = typeof FileHelper !== "undefined" && FileHelper.getHotelStars ? FileHelper.getHotelStars(hotel) : 5;
 
       const featureCounts = hotelReviewStatsMap[hotel.id] || {
-        Pool: 0, Cafe: 0, Restaurant: 0, Exterior: 0, Bathroom: 0, Bedrooms: 0, Kitchen: 0, Amenities: 0
+        Pool: 0,
+        Cafe: 0,
+        Restaurant: 0,
+        Exterior: 0,
+        Bathroom: 0,
+        Bedrooms: 0,
+        Kitchen: 0,
+        Amenities: 0
       };
 
       let computedPriceRange = "$";
-      if (hotel.price_from > 150) computedPriceRange = "$$$$";
-      else if (hotel.price_from > 90) computedPriceRange = "$$$";
-      else if (hotel.price_from > 40) computedPriceRange = "$$";
+      const hotelPrice = Number(hotel.price_from || 0);
+      if (hotelPrice > 150) computedPriceRange = "$$$$";
+      else if (hotelPrice > 90) computedPriceRange = "$$$";
+      else if (hotelPrice > 40) computedPriceRange = "$$";
 
-      const isFeaturedActive =
-        hotel.featured === true &&
-        hotel.featured_until &&
-        moment(hotel.featured_until).isAfter(currentDate);
-
-      if (isFeaturedActive) {
+      if (hotel.featured && hotel.featured_until && moment(hotel.featured_until).isAfter(currentDate)) {
         avgScore = 9.5;
         if (totalReviews === 0) totalReviews = 9;
       }
 
       return {
-        id: hotel.id,
-        name: hotel.name,
-        city: hotel.city,
-        country: hotel.country,
-        address: hotel.address,
+        id: hotel.id, name: hotel.name, city: hotel.city, country: hotel.country, address: hotel.address,
         description: hotel.description || "Welcome to our premium property.",
-        property_class: hotel.property_class,
-        hotel_category: hotel.hotel_category,
-        price_range: hotel.price_range || computedPriceRange,
-        lat: hotel.lat,
-        lon: hotel.lon,
-        views: hotel.views || 0,
-        price_from: hotel.price_from || 50,
-        currency: hotel.currency || "USD",
-        featured: hotel.featured,
-        images: hotel.images || [],
+        property_class: hotel.property_class, hotel_category: hotel.hotel_category,
+        price_range: hotel.price_range || computedPriceRange, lat: hotel.lat, lon: hotel.lon,
+        views: hotel.views || 0, price_from: hotel.price_from || 50, currency: hotel.currency || "USD",
+        featured: hotel.featured, featured_until: hotel.featured_until, images: hotel.images || [],
         Amenities: hotel.Amenities || [],
-        starsComputed: calculatedStars,
+        starsComputed: Number(hotel.stars), // Վերցվում է ուղղակի բազայից
         review_count: totalReviews,
-        rating_sum: hotel.rating_sum,
-        favorite: userFavorites.includes(hotel.id),
-        reviewStats: {
-          total: totalReviews,
-          avgScore: Number(avgScore.toFixed(1)),
-          ...featureCounts
-        },
+        rating_sum: hotel.rating_sum, favorite: userFavorites.includes(Number(hotel.id)),
+        reviewStats: {total: totalReviews, avgScore: Number(avgScore.toFixed(1)), ...featureCounts},
         typeScore: typeof scoreHotelByType === "function" ? scoreHotelByType(hotel.toJSON(), type) : 0
       };
     });
 
-
-
+    // ==================================================
+    // RESTAURANTS RECOMMENDATIONS
+    // ==================================================
+    // ==================================================
+    // RESTAURANTS RECOMMENDATIONS
+    // ==================================================
     let bundledRestaurants = [];
     let restaurantSliderTexts = {
       title: "Trending Restaurants Nearby",
       subtitle: "Discover the finest luxury dining venues with exclusive offers."
     };
 
-    if (enriched && enriched.length > 0) {
+    if (enriched.length > 0 && typeof Restaurant !== "undefined" && Restaurant) {
       const restaurantWhereCondition = {};
 
+      // 1. Ճիշտ դիմում հարստացված հյուրանոցների առաջին էլեմենտի քաղաքին
       const currentCity = enriched[0]?.city;
       if (currentCity && !isGeoActive) {
         restaurantWhereCondition.city = currentCity;
       }
 
+      // 2. Գնային սեգմենտի համապատասխանեցում (Luxury թե Budget)
       const activePrice = priceRange || enriched[0]?.price_range;
-      const isLuxurySegment = activePrice === '$$$' || activePrice === '$$$$';
+      const isLuxurySegment = activePrice === "$$$" || activePrice === "$$$$";
 
       if (isLuxurySegment) {
-        restaurantWhereCondition.category = { [Op.in]: ['luxury', 'romantic'] };
-        restaurantWhereCondition.priceRange = { [Op.in]: ['$$$', '$$$$'] };
+        // Օգտագործում ենք camelCase 'category' և 'priceRange'՝ մոդելին համապատասխան
+        restaurantWhereCondition.category = {[Op.in]: ["luxury", "romantic"]};
+        restaurantWhereCondition.priceRange = {[Op.in]: ["$$$", "$$$$"]};
       } else {
-        restaurantWhereCondition.category = { [Op.in]: ['family', 'business', 'wellness'] };
-        restaurantWhereCondition.priceRange = { [Op.in]: ['$', '$$'] };
+        restaurantWhereCondition.category = {[Op.in]: ["family", "business", "wellness"]};
+        restaurantWhereCondition.priceRange = {[Op.in]: ["$", "$$"]};
       }
 
+      // 3. Ակտիվ կատեգորիայի ֆիլտրում
       if (activeCategory) {
-        switch (activeCategory.toLowerCase()) {
-          case 'luxury':
-            restaurantWhereCondition.category = 'luxury';
-            break;
-          case 'family':
-            restaurantWhereCondition.category = 'family';
-            break;
-          case 'romantic':
-            restaurantWhereCondition.category = 'romantic';
-            break;
-          case 'business':
-            restaurantWhereCondition.category = 'business';
-            break;
-          case 'wellness':
-            restaurantWhereCondition.category = 'wellness';
-            break;
+        const catLower = activeCategory.toLowerCase();
+        if (["luxury", "family", "romantic", "business", "wellness"].includes(catLower)) {
+          restaurantWhereCondition.category = catLower;
         }
       }
 
-      if (typeof Restaurant !== "undefined" && Restaurant !== null) {
-        const rawRestaurants = await Restaurant.findAll({
-          where: restaurantWhereCondition,
-          attributes: ["id", "name", "city", "address", "cuisineType", "category", "priceRange", "image"],
-          limit: 6
-        });
+      // 4. Հարցում բազային (Մոդելի ճիշտ դաշտերով, առանց rating և currency)
+      const rawRestaurants = await Restaurant.findAll({
+        where: restaurantWhereCondition,
+        attributes: ["id", "name", "city", "address", "cuisineType", "category", "priceRange", "image"],
+        limit: 6,
+        order: [["id", "DESC"]],
+      });
 
-        bundledRestaurants = rawRestaurants.map(r => {
-          const rJson = r.toJSON();
-          return {
-            id: rJson.id,
-            name: rJson.name,
-            city: rJson.city,
-            address: rJson.address,
-            cuisine: rJson.cuisineType || "International",
-            restaurant_category: rJson.category,
-            images: rJson.image ? { path: rJson.image } : null,
-            rating: rJson.rating || 4.5,
-            price_average: rJson.priceRange === '$$$$' ? 45 :
-              rJson.priceRange === '$$$'  ? 25 :
-                rJson.priceRange === '$$'   ? 15 : 8,
-            currency: rJson.currency || "USD"
-          };
-        });
-      }
+      // 5. Տվյալների ձևափոխում (Mapping) ֆրոնտենդի համար
+      bundledRestaurants = rawRestaurants.map(restaurant => {
+        const r = restaurant.toJSON();
 
+        let priceAverage = 8;
+        if (r.priceRange === "$$$$") priceAverage = 45;
+        else if (r.priceRange === "$$$") priceAverage = 25;
+        else if (r.priceRange === "$$") priceAverage = 15;
+
+        return {
+          id: r.id,
+          name: r.name,
+          city: r.city,
+          address: r.address,
+          cuisine: r.cuisineType || "International",
+          restaurant_category: r.category,
+          images: r.image ? {path: r.image} : null,
+          rating: 4.5, // Քանի որ բազայում սյունակ չկա, ապահովության համար վերադարձնում ենք 4.5
+          price_average: priceAverage,
+          currency: "USD" // Լռելյայն արժույթ
+        };
+      });
+
+      // 6. Դինամիկ սլայդերի տեքստեր
       const cityNameEn = isGeoActive ? "Nearby Your Location" : (currentCity || "Your Stay");
       restaurantSliderTexts.title = `Trending Dining in ${cityNameEn}`;
 
       if (activeCategory) {
-        restaurantSliderTexts.title = `Handpicked Dining for Your Taste`;
+        restaurantSliderTexts.title = "Handpicked Dining for Your Taste";
         restaurantSliderTexts.subtitle = `Since you are exploring ${activeCategory} stays, here are the best matching restaurants in ${cityNameEn}.`;
       }
     }
 
 
+    // ==================================================
+    // AMENITY FACETS (FILTERED BY CURRENT WHERE)
+    // ==================================================
+    // Ավելացվել է `where` պայմանը Hotels include-ի մեջ, որպեսզի
+    // ամենատիների քանակը հաշվվի ՄԻԱՅՆ ֆիլտրված հյուրանոցների համար
     const facets = await Amenity.findAll({
-      attributes: [
-        "id", "name", "category",
-        [Sequelize.fn("COUNT", Sequelize.col("Hotels.id")), "count"],
+      attributes: ["id", "name", "category", [Sequelize.fn("COUNT", Sequelize.col("Hotels.id")), "count"]],
+      include: [
+        {
+          model: Hotels,
+          attributes: [],
+          where, // 🚨 Սա ֆիքսում է ամբողջ բազայի վրա հարցում անելու սխալը
+          through: {attributes: []}
+        }
       ],
-      include: [{ model: Hotels, attributes: [], through: { attributes: [] } }],
       group: ["Amenity.id"],
     });
 
-    const totalCount = await Hotels.count({ where });
-
-
+    // ==================================================
+    // RESPONSE
+    // ==================================================
     return res.status(200).json({
       status: "success",
       data: enriched,
@@ -325,37 +722,48 @@ export const getHotels = async (req, res, next) => {
     });
 
   } catch (error) {
-    console.error(" ERROR IN getHotels:", error.message);
+    console.error("ERROR IN getHotels:", error);
     next(error);
   }
 };
-
 
 
 export const getLandingHotels = async (req, res, next) => {
   try {
     const userId = req.userId || null;
 
+    // const commonInclude = [
+    //   {
+    //     model: HotelPhotos,
+    //     as: "images",
+    //     attributes: ["id", "path", "is_main", "sort_order"],
+    //   },
+    //   {
+    //     model: Amenity,
+    //     as: "Amenities",
+    //     through: {attributes: []},
+    //     required: false
+    //   },
+    //   {
+    //     model: User,
+    //     as: "usersWhoFavorited",
+    //     attributes: ["id"],
+    //     through: {attributes: []},
+    //     required: false
+    //   }
+    // ];
     const commonInclude = [
       {
         model: HotelPhotos,
         as: "images",
         attributes: ["id", "path", "is_main", "sort_order"],
-      },
-      {
-        model: Amenity,
-        as: "Amenities",
-        through: {attributes: []},
+        where: { is_main: true,  room_id: null },
         required: false
       },
-      {
-        model: User,
-        as: "usersWhoFavorited",
-        attributes: ["id"],
-        through: {attributes: []},
-        required: false
-      }
+      { model: Amenity, as: "Amenities", through: {attributes: []}, required: false },
+      { model: User, as: "usersWhoFavorited", attributes: ["id"], through: {attributes: []}, required: false }
     ];
+
 
     const [sponsoredIds, topRatedIds, popularIds] = await Promise.all([
       Hotels.findAll({
@@ -577,8 +985,6 @@ export const getRecommendedContextualHotels = async (req, res) => {
 };
 
 
-
-
 export const getHotelById = async (req, res, next) => {
   const userId = req.userId;
   try {
@@ -597,7 +1003,7 @@ export const getHotelById = async (req, res, next) => {
         {
           model: Restaurant,
           as: "restaurants",
-          attributes: ['id', 'name', 'cuisine_type', 'price_range', 'image', 'description']
+          attributes: ['id', 'name', 'cuisineType', 'priceRange', 'image', 'description']
         }
       ],
     });
@@ -606,25 +1012,24 @@ export const getHotelById = async (req, res, next) => {
       return res.status(404).json({success: false, message: "Hotel not found in database registry."});
     }
 
-    await Hotels.increment({views: 1}, {where: {id: hotelId}});
+    Hotels.increment({views: 1}, {where: {id: hotelId}}).catch(err => console.error("Increment views error:", err));
 
-    const hotelReviews = await Reviews.findAll({
-      where: {hotel_id: hotelId},
-      attributes: ['id'],
-      raw: true
-    });
+    const [hotelReviews, favoriteRecord] = await Promise.all([
+      Reviews.findAll({
+        where: {hotel_id: hotelId},
+        attributes: ['id'],
+        raw: true
+      }),
+      userId
+        ? Favorites.findOne({where: {hotel_id: hotelId, user_id: userId}, attributes: ['id'], raw: true})
+        : null
+    ]);
 
     const reviewIds = hotelReviews.map(r => r.id);
+    const isFavorite = !!favoriteRecord;
 
     const featureCounts = {
-      Pool: 0,
-      Cafe: 0,
-      Restaurant: 0,
-      Exterior: 0,
-      Bathroom: 0,
-      Bedrooms: 0,
-      Kitchen: 0,
-      Amenities: 0
+      Pool: 0, Cafe: 0, Restaurant: 0, Exterior: 0, Bathroom: 0, Bedrooms: 0, Kitchen: 0, Amenities: 0
     };
 
     if (reviewIds.length > 0) {
@@ -632,7 +1037,7 @@ export const getHotelById = async (req, res, next) => {
         where: {
           review_id: {[Op.in]: reviewIds}
         },
-        attributes: ['feature', [sequelize.fn('COUNT', sequelize.col('id')), 'count']],
+        attributes: ['feature', [Sequelize.fn('COUNT', Sequelize.col('feature')), 'count']],
         group: ['feature'],
         raw: true
       });
@@ -646,14 +1051,7 @@ export const getHotelById = async (req, res, next) => {
       }
     }
 
-    const favoriteRecord = await Favorites.findOne({
-      where: {hotel_id: hotelId, user_id: userId}
-    });
-    let isFavorite = !!favoriteRecord;
-
-    const nights = checkIn && checkOut ? dayjs(checkOut).diff(dayjs(checkIn), "day") : 1;
-    const calculatedStars = FileHelper.getHotelStars(hotel);
-
+    const nights = checkIn && checkOut ? moment(checkOut).diff(moment(checkIn), "days") : 1;
 
     return res.json({
       success: true,
@@ -675,7 +1073,7 @@ export const getHotelById = async (req, res, next) => {
         images: hotel.images || [],
         amenities: hotel.Amenities || [],
         restaurant: hotel.restaurants || null,
-        stars: calculatedStars,
+        stars: Number(hotel.stars || 3),
         favorite: isFavorite,
 
         reviewStats: {

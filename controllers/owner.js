@@ -27,6 +27,7 @@ import RestaurantImage from "../models/RestaurantImage.js";
 import OrderItem from "../models/OrderItem.js";
 import Post from "../models/Post.js";
 import md5 from "md5";
+import FileHelper from "../services/Utils.js";
 
 
 const hashPassword = (password) => md5(md5(password) + process.env.USER_SECRET);
@@ -909,10 +910,10 @@ export default {
   },
 
 
+
   async updateHotel(req, res) {
-    console.log(req.body);
     try {
-      const {id} = req.params;
+      const { id } = req.params;
 
       const {
         amenities,
@@ -926,20 +927,23 @@ export default {
       const hotel = await Hotels.findByPk(id);
 
       if (!hotel) {
-        return res.status(404).json({success: false, message: "Not found"});
+        return res.status(404).json({ success: false, message: "Not found" });
       }
 
-      if (hotel.user_id !== req.userId) {
+      // Ստուգում ենք սեփականատիրոջ ID-ն (Fallbacks-ով՝ անվտանգության համար)
+      const hotelOwnerId = hotel.userId || hotel.user_id;
+      if (hotelOwnerId !== req.userId) {
         return res.status(403).json({
           success: false,
           message: "Access denied. Only the owner of this hotel can update it."
         });
       }
 
+      // 1. Թարմացնում ենք հիմնական դաշտերը
       await hotel.update(hotelData);
 
       if (hasRestaurant === true || hasRestaurant === "true") {
-        const existingRestaurant = await Restaurant.findOne({where: {hotel_id: hotel.id}});
+        const existingRestaurant = await Restaurant.findOne({ where: { hotelId: hotel.id } }); // Ֆիքսված է hotelId
 
         if (existingRestaurant) {
           await existingRestaurant.update({
@@ -948,10 +952,11 @@ export default {
           });
         } else {
           await Restaurant.create({
-            hotel_id: hotel.id,
+            hotelId: hotel.id,
             name: restaurantName || `${hotel.name} Restaurant`,
             description: restaurantDescription || "Hotel internal restaurant",
-            owner_id: req.userId,
+            ownerId: req.userId,
+            city: hotel.city || "Yerevan",
             address: hotel.address || `${hotel.city}, ${hotel.country}`,
             latitude: hotel.lat ? Number(hotel.lat) : 0,
             longitude: hotel.lon ? Number(hotel.lon) : 0,
@@ -967,9 +972,11 @@ export default {
         await hotel.setAmenities(cleanAmenityIds);
       }
 
+      await FileHelper.updateHotelStarsInDb(id);
+
       if (location_points && Array.isArray(location_points)) {
         await LocationPoint.destroy({
-          where: {hotel_id: id}
+          where: { hotel_id: id }
         });
 
         if (location_points.length > 0) {
@@ -988,6 +995,8 @@ export default {
         data: hotel,
       });
     } catch (e) {
+      console.error("UPDATE HOTEL ERROR:", e);
+
       if (e.name === "SequelizeUniqueConstraintError") {
         return res.status(400).json({
           success: false,
@@ -1004,6 +1013,102 @@ export default {
       });
     }
   },
+
+
+  // async updateHotel(req, res) {
+  //   try {
+  //     const {id} = req.params;
+  //
+  //     const {
+  //       amenities,
+  //       location_points,
+  //       hasRestaurant,
+  //       restaurantName,
+  //       restaurantDescription,
+  //       ...hotelData
+  //     } = req.body;
+  //
+  //     const hotel = await Hotels.findByPk(id);
+  //
+  //     if (!hotel) {
+  //       return res.status(404).json({success: false, message: "Not found"});
+  //     }
+  //
+  //     if (hotel.user_id !== req.userId) {
+  //       return res.status(403).json({
+  //         success: false,
+  //         message: "Access denied. Only the owner of this hotel can update it."
+  //       });
+  //     }
+  //
+  //     await hotel.update(hotelData);
+  //
+  //     if (hasRestaurant === true || hasRestaurant === "true") {
+  //       const existingRestaurant = await Restaurant.findOne({where: {hotel_id: hotel.id}});
+  //
+  //       if (existingRestaurant) {
+  //         await existingRestaurant.update({
+  //           name: restaurantName || `${hotel.name} Restaurant`,
+  //           description: restaurantDescription || "Hotel internal restaurant"
+  //         });
+  //       } else {
+  //         await Restaurant.create({
+  //           hotel_id: hotel.id,
+  //           name: restaurantName || `${hotel.name} Restaurant`,
+  //           description: restaurantDescription || "Hotel internal restaurant",
+  //           owner_id: req.userId,
+  //           address: hotel.address || `${hotel.city}, ${hotel.country}`,
+  //           latitude: hotel.lat ? Number(hotel.lat) : 0,
+  //           longitude: hotel.lon ? Number(hotel.lon) : 0,
+  //         });
+  //       }
+  //     }
+  //
+  //     if (amenities && Array.isArray(amenities)) {
+  //       const cleanAmenityIds = amenities
+  //         .map(a => (typeof a === 'object' && a !== null ? a.id : a))
+  //         .filter(a => typeof a === 'number' && !isNaN(a));
+  //
+  //       await hotel.setAmenities(cleanAmenityIds);
+  //     }
+  //
+  //     if (location_points && Array.isArray(location_points)) {
+  //       await LocationPoint.destroy({
+  //         where: {hotel_id: id}
+  //       });
+  //
+  //       if (location_points.length > 0) {
+  //         const pointsWithHotelId = location_points.map(point => ({
+  //           name: point.name,
+  //           distance: point.distance,
+  //           hotel_id: id
+  //         }));
+  //
+  //         await LocationPoint.bulkCreate(pointsWithHotelId);
+  //       }
+  //     }
+  //
+  //     return res.json({
+  //       success: true,
+  //       data: hotel,
+  //     });
+  //   } catch (e) {
+  //     if (e.name === "SequelizeUniqueConstraintError") {
+  //       return res.status(400).json({
+  //         success: false,
+  //         errors: e.errors.map(err => ({
+  //           path: err.path,
+  //           message: err.message
+  //         }))
+  //       });
+  //     }
+  //
+  //     return res.status(500).json({
+  //       success: false,
+  //       message: e.message,
+  //     });
+  //   }
+  // },
 
 
   async syncHotelGallery(req, res) {

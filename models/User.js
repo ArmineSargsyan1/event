@@ -54,7 +54,6 @@ class User extends Model {
     User.belongsToMany(models.User, { through: models.Follower, as: 'followers', foreignKey: 'followingId', otherKey: 'followerId' });
     User.belongsToMany(models.User, { through: models.Follower, as: 'following', foreignKey: 'followerId', otherKey: 'followingId' });
 
-    // User <-> Story
     User.hasMany(models.Story, { foreignKey: 'userId', as: 'stories' });
 
     User.hasMany(models.Notification, { foreignKey: 'userId', as: 'notifications' });
@@ -82,6 +81,17 @@ class User extends Model {
     });
 
 
+    User.hasOne(models.CourierProfile, {
+      foreignKey: "user_id",
+      as: "courierProfile"
+    });
+
+    User.hasMany(models.Delivery, {
+      foreignKey: "courier_id",
+      as: "deliveries"
+    });
+
+
   }
 }
 
@@ -98,6 +108,7 @@ User.init(
       type: DataTypes.ENUM(
         'user',
         'owner',
+        'courier',
         'admin'
       ),
       allowNull: false,

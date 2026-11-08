@@ -54,6 +54,10 @@ export { default as MenuItem  } from "./MenuItem.js";
 export { default as Order} from "./Order.js";
 export { default as OrderItem  } from "./OrderItem.js";
 
+export { default as CourierProfile } from "./CourierProfile.js";
+export { default as Delivery } from "./Delivery.js";
+
+
 
 
 

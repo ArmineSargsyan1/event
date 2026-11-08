@@ -17,6 +17,8 @@ import Booking from "../models/Booking.js";
 import Room from "../models/Room.js";
 import {cloudinary} from "../middlewares/upload.js";
 import axios from "axios";
+import {Model as Followers} from "sequelize";
+import Follower from "../models/Follower.js";
 
 
 
@@ -208,11 +210,14 @@ export const createPost = async (req, res, next) => {
   }
 };
 
+
 export const getAllPosts = async (req, res, next) => {
   try {
     const page = parseInt(req.query.page, 10) || 1;
     const limit = parseInt(req.query.limit, 10) || 10;
     const offset = (page - 1) * limit;
+
+    const currentUserId = req.userId || null;
 
     const { count, rows } = await Post.findAndCountAll({
       limit,
@@ -236,15 +241,40 @@ export const getAllPosts = async (req, res, next) => {
         }
       ],
       order: [['createdAt', 'DESC']],
-      distinct: true,
-      subQuery: false
+      distinct: true
     });
+
+    const plainPosts = rows.map(post => post.toJSON());
+
+    if (currentUserId && plainPosts.length > 0) {
+      const authorIds = plainPosts.map(post => post.author?.id).filter(Boolean);
+
+      const myFollowings = await Follower.findAll({
+        where: {
+          followerId: currentUserId,
+          followingId: authorIds
+        },
+        attributes: ['followingId']
+      });
+
+      const followingIdsSet = new Set(myFollowings.map(f => f.followingId));
+
+      plainPosts.forEach(post => {
+        if (post.author) {
+          post.author.isFollowing = followingIdsSet.has(post.author.id);
+        }
+      });
+    } else {
+      plainPosts.forEach(post => {
+        if (post.author) post.author.isFollowing = false;
+      });
+    }
 
     const totalPages = Math.ceil(count / limit);
 
     res.status(200).json({
       success: true,
-      posts: rows,
+      posts: plainPosts,
       pagination: {
         currentPage: page,
         totalPages: totalPages,
@@ -259,12 +289,154 @@ export const getAllPosts = async (req, res, next) => {
 
 
 
+
+// export const getAllPosts = async (req, res, next) => {
+//
+//   try {
+//     const page = parseInt(req.query.page, 10) || 1;
+//     const limit = parseInt(req.query.limit, 10) || 10;
+//     const offset = (page - 1) * limit;
+//     console.log(req.userId,33)
+//     // 💡 1. Վերցնում ենք լոգին եղած օգտատիրոջ ID-ն (եթե առկա է Middleware-ից)
+//     const currentUserId = req.userId ? req.userId : null;
+//     console.log(currentUserId,111)
+//     const { count, rows } = await Post.findAndCountAll({
+//       limit,
+//       offset,
+//       attributes: FileHelper.getPostAttributes(),
+//       include: [
+//         {
+//           model: User,
+//           as: "author",
+//           attributes: ['id', 'userName', 'profilePicture']
+//         },
+//         {
+//           model: Hotels,
+//           as: "hotel",
+//           attributes: ['id', 'name']
+//         },
+//         {
+//           model: Restaurant,
+//           as: "restaurant",
+//           attributes: ['id', 'name']
+//         }
+//       ],
+//       order: [['createdAt', 'DESC']],
+//       distinct: true,
+//       subQuery: false
+//     });
+//
+//     // 💡 2. ԵԹԵ ՕԳՏԱՏԵՐԸ ԼՈԳԻՆ Է ԵՂԱԾ, ԴԻՆԱՄԻԿ ԱՎԵԼԱՑՆՈՒՄ ԵՆՔ ISFOLLOWING ՍՏԱՏՈՒՍԸ
+//     let updatedRows = rows;
+//
+//     if (currentUserId && rows.length > 0) {
+//       // Քանի որ Sequelize-ի rows-ը կարդալու համար պետք է վերածել պարզ օբյեկտի (.toJSON())
+//       const plainPosts = rows.map(post => post.toJSON());
+//
+//       // Վերցնում ենք այս էջում հայտնված բոլոր հեղինակների ID-ները
+//       const authorIds = plainPosts.map(post => post.author?.id).filter(Boolean);
+//
+//       // Բազայից 1 հարցումով հանում ենք այն կապերը, որտեղ դուք հետևում եք այս հեղինակներին
+//       // 💡 Ստուգեք ձեր բազայի դաշտերի անունները (օրինակ՝ followerId և followingId)
+//       const myFollowings = await Follower.findAll({
+//         where: {
+//           followerId: currentUserId,
+//           followingId: authorIds
+//         },
+//         attributes: ['followingId']
+//       });
+//
+//       // Սարքում ենք ID-ների պարզ Set արագ փնտրման համար
+//       const followingIdsSet = new Set(myFollowings.map(f => f.followingId));
+//
+//       // Յուրաքանչյուր պոստի author օբյեկտի մեջ ավելացնում ենք դինամիկ isFollowing դաշտը
+//       updatedRows = plainPosts.map(post => {
+//         if (post.author) {
+//           post.author.isFollowing = followingIdsSet.has(post.author.id);
+//         } else {
+//           post.author = { isFollowing: false };
+//         }
+//         return post;
+//       });
+//     }
+//
+//     const totalPages = Math.ceil(count / limit);
+//
+//     res.status(200).json({
+//       success: true,
+//       posts: updatedRows, // 💡 Ուղարկում ենք դինամիկ թարմացված պոստերը
+//       pagination: {
+//         currentPage: page,
+//         totalPages: totalPages,
+//         totalPosts: count,
+//         hasMore: page < totalPages
+//       }
+//     });
+//   } catch (error) {
+//     next(error);
+//   }
+// };
+
+
+// export const getAllPosts = async (req, res, next) => {
+//   try {
+//     const page = parseInt(req.query.page, 10) || 1;
+//     const limit = parseInt(req.query.limit, 10) || 10;
+//     const offset = (page - 1) * limit;
+//
+//     const { count, rows } = await Post.findAndCountAll({
+//       limit,
+//       offset,
+//       attributes: FileHelper.getPostAttributes(),
+//       include: [
+//         {
+//           model: User,
+//           as: "author",
+//           attributes: ['id', 'userName', 'profilePicture']
+//         },
+//         {
+//           model: Hotels,
+//           as: "hotel",
+//           attributes: ['id', 'name']
+//         },
+//         {
+//           model: Restaurant,
+//           as: "restaurant",
+//           attributes: ['id', 'name']
+//         }
+//       ],
+//       order: [['createdAt', 'DESC']],
+//       distinct: true,
+//       subQuery: false
+//     });
+//
+//     const totalPages = Math.ceil(count / limit);
+//
+//     res.status(200).json({
+//       success: true,
+//       posts: rows,
+//       pagination: {
+//         currentPage: page,
+//         totalPages: totalPages,
+//         totalPosts: count,
+//         hasMore: page < totalPages
+//       }
+//     });
+//   } catch (error) {
+//     next(error);
+//   }
+// };
+
+
+
 export const getUserPosts = async (req, res, next) => {
   try {
     const { userId } = req.params;
-    const page = parseInt(req.query.page) || 1;
-    const limit = parseInt(req.query.limit) || 12;
+    const page = parseInt(req.query.page, 10) || 1;
+    const limit = parseInt(req.query.limit, 10) || 12;
     const offset = (page - 1) * limit;
+
+    const currentUserId = req.userId || null;
 
     const { count, rows } = await Post.findAndCountAll({
       where: { userId },
@@ -292,11 +464,33 @@ export const getUserPosts = async (req, res, next) => {
       distinct: true
     });
 
+    const plainPosts = rows.map(post => post.toJSON());
+
+    if (plainPosts.length > 0) {
+      if (currentUserId) {
+        const isFollowingAuthor = await Follower.findOne({
+          where: {
+            followerId: currentUserId,
+            followingId: userId
+          },
+          attributes: ['id']
+        });
+
+        plainPosts.forEach(post => {
+          if (post.author) post.author.isFollowing = !!isFollowingAuthor;
+        });
+      } else {
+        plainPosts.forEach(post => {
+          if (post.author) post.author.isFollowing = false;
+        });
+      }
+    }
+
     const totalPages = Math.ceil(count / limit);
 
     res.status(200).json({
       success: true,
-      posts: rows,
+      posts: plainPosts,
       pagination: {
         currentPage: page,
         totalPages: totalPages,
@@ -310,7 +504,59 @@ export const getUserPosts = async (req, res, next) => {
 };
 
 
+// export const getUserPosts = async (req, res, next) => {
+//   try {
+//     const { userId } = req.params;
+//     const page = parseInt(req.query.page) || 1;
+//     const limit = parseInt(req.query.limit) || 12;
+//     const offset = (page - 1) * limit;
+//
+//     const { count, rows } = await Post.findAndCountAll({
+//       where: { userId },
+//       limit,
+//       offset,
+//       attributes: FileHelper.getPostAttributes(),
+//       include: [
+//         {
+//           model: User,
+//           as: "author",
+//           attributes: ['id', 'userName', 'profilePicture']
+//         },
+//         {
+//           model: Hotels,
+//           as: "hotel",
+//           attributes: ['id', 'name']
+//         },
+//         {
+//           model: Restaurant,
+//           as: "restaurant",
+//           attributes: ['id', 'name']
+//         }
+//       ],
+//       order: [['createdAt', 'DESC']],
+//       distinct: true
+//     });
+//
+//     const totalPages = Math.ceil(count / limit);
+//
+//     res.status(200).json({
+//       success: true,
+//       posts: rows,
+//       pagination: {
+//         currentPage: page,
+//         totalPages: totalPages,
+//         totalPosts: count,
+//         hasMore: page < totalPages
+//       }
+//     });
+//   } catch (error) {
+//     next(error);
+//   }
+// };
+
+
 export const getPost = async (req, res, next) => {
+  console.log(555)
   try {
     const { id } = req.params;
     const currentUserId = req.userId;

@@ -97,7 +97,8 @@ Hotels.init(
 
     userId: {
       type: DataTypes.INTEGER,
-      allowNull: false
+      allowNull: false,
+      field: 'user_id'
     },
 
     name: {
@@ -138,6 +139,12 @@ Hotels.init(
       allowNull: false,
     },
 
+    stars: {
+      type: DataTypes.DECIMAL(2, 1),
+      allowNull: false,
+      defaultValue: 3.0,
+      field: 'stars'
+    },
 
     hotel_category: {
       type: DataTypes.ENUM(
@@ -206,6 +213,7 @@ Hotels.init(
       { fields: ["hotel_category"] },
       { fields: ["price_range"] },
       { fields: ["name"], unique: true },
+      { fields: ["stars"] },
     ],
 
     scopes: {

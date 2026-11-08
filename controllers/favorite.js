@@ -50,6 +50,7 @@ export const deleteFavorite = async (req, res, next) => {
   }
 };
 
+
 export const getFavorites = async (req, res, next) => {
   try {
     const userId = req.userId;
@@ -60,9 +61,7 @@ export const getFavorites = async (req, res, next) => {
     const sort = req.query.sort || '';
 
     const hotelWhere = {};
-    if (search) {
-      hotelWhere.name = { [Op.like]: `%${search}%` };
-    }
+    if (search) hotelWhere.name = { [Op.like]: `%${search}%` };
 
     let orderClause = [['id', 'DESC']];
     if (sort === 'low') orderClause = [[{ model: Hotels, as: 'hotel' }, 'price_from', 'ASC']];
@@ -73,7 +72,16 @@ export const getFavorites = async (req, res, next) => {
       include: [{
         model: Hotels,
         as: 'hotel',
-        where: hotelWhere
+        where: hotelWhere,
+        include: [{
+          model: HotelPhotos,
+          as: 'images',
+          where: {
+            is_main: true,
+            room_id: null
+          },
+          required: false
+        }]
       }],
       order: orderClause,
       limit,
@@ -85,12 +93,27 @@ export const getFavorites = async (req, res, next) => {
     const formattedHotels = favorites.map(f => {
       if (!f.hotel) return null;
 
+      const rawImages = f.hotel.images;
+      let imagesArray = [];
+
+      if (rawImages) {
+        const normalized = Array.isArray(rawImages) ? rawImages : [rawImages];
+
+        imagesArray = normalized
+          .filter(img => img && img.id)
+          .map(img => ({
+            id: img.id,
+            path: img.path
+          }));
+      }
+
       return {
         ...f.hotel,
         favorite: true,
         price: f.hotel.price_from,
         hotelCategory: f.hotel.hotel_category,
-        stars: f.hotel.rating
+        stars: f.hotel.rating,
+        images: imagesArray
       };
     }).filter(Boolean);
 
@@ -101,17 +124,12 @@ export const getFavorites = async (req, res, next) => {
       totalPages: Math.ceil(count / limit)
     });
   } catch (err) {
-    console.error("Error in getFavorites:", err);
     next(err);
   }
 };
 
 
-
-
-
 export const clearAllFavorites = async (req, res) => {
-  console.log(req.userId,888)
     try {
 
       const userId = req.userId;

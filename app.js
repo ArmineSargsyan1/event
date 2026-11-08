@@ -6,12 +6,13 @@ import createError from 'http-errors';
 import router from './routes/index.js';
 import cors from "./middlewares/cors.js";
 import './migrate.js';
-import axios from "axios";
 import Hotel from "./models/Hotels.js";
 import Photo from "./models/Photo.js";
 import createCloudinaryUpload from './middlewares/upload.js';
 import * as paymentController from "./controllers/payment.js";
 import sequelize from "./clients/db.sequelize.mysql.js";
+import Hotels from "./models/Hotels.js";
+import FileHelper from "./services/Utils.js";
 
 
 const uploadRoomImages = createCloudinaryUpload('rooms');
@@ -71,14 +72,23 @@ app.post('/rooms/:id/images', uploadRoomImages.array('images', 10), async (req, 
 
 
 
-app.get("/api/gallery", async (req, res) => {
-  const url = "https://anigrandhotelyerevan.com/all-rooms/";
-  const photos = await getAhotelSliderPhotos(url);
-
-  res.json({count: photos.length, images: photos});
-});
-
-
+//
+// const syncAllHotelStars = async () => {
+//   try {
+//
+//     const hotels = await Hotels.findAll({ attributes: ['id'] });
+//
+//     for (const hotel of hotels) {
+//       await FileHelper.updateHotelStarsInDb(hotel.id);
+//     }
+//
+//     process.exit(0);
+//   } catch (error) {
+//     process.exit(1);
+//   }
+// };
+//
+// syncAllHotelStars();
 
 
 app.get('/api/hotels', async (req, res) => {
@@ -91,7 +101,7 @@ app.get('/api/hotels', async (req, res) => {
 });
 
 
-console.log("DB:", sequelize.config.database),999999999999999;
+console.log("DB:", sequelize.config.database);
 
 
 app.use((req, res, next) => {

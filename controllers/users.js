@@ -305,75 +305,214 @@ export default {
 
 
 
+  // async searchExplore(req, res, next) {
+  //   try {
+  //     const { query } = req.query;
+  //     const myId = req.userId;
+  //
+  //     const page = parseInt(req.query.page, 10) || 1;
+  //     const limit = parseInt(req.query.limit, 10) || 12;
+  //     const offset = (page - 1) * limit;
+  //
+  //     if (!query || query.trim() === '') {
+  //       const totalPosts = await Post.count();
+  //
+  //       const explorePosts = await Post.findAll({
+  //         attributes: ['id', 'mediaUrl', 'mediaType', 'caption', 'createdAt'],
+  //         order: [[sequelize.fn('RAND')]],
+  //         limit: limit,
+  //         offset: offset
+  //       });
+  //
+  //       const formattedPosts = await Promise.all(
+  //         explorePosts.map(async (post) => {
+  //           const postJson = post.toJSON();
+  //
+  //           const likesCount = await PostLike.count({ where: { postId: post.id } });
+  //           const commentsCount = await PostComment.count({ where: { postId: post.id } });
+  //
+  //           return {
+  //             ...postJson,
+  //             likesCount,
+  //             commentsCount
+  //           };
+  //         })
+  //       );
+  //
+  //       return res.status(200).json({
+  //         success: true,
+  //         type: 'explore',
+  //         data: formattedPosts,
+  //         pagination: {
+  //           currentPage: page,
+  //           limit: limit,
+  //           totalItems: totalPosts,
+  //           totalPages: Math.ceil(totalPosts / limit),
+  //           hasNextPage: page * limit < totalPosts
+  //         }
+  //       });
+  //     }
+  //
+  //     const users = await User.findAll({
+  //       where: {
+  //         id: { [Op.ne]: myId },
+  //         userName: { [Op.like]: `%${query.trim()}%` }
+  //       },
+  //       attributes: ['id', 'userName', 'profilePicture'],
+  //       limit: limit,
+  //       offset: offset
+  //     });
+  //
+  //     return res.status(200).json({
+  //       success: true,
+  //       type: 'users',
+  //       data: users
+  //     });
+  //   } catch (error) {
+  //     next(error);
+  //   }
+  // },
+
+
   async searchExplore(req, res, next) {
     try {
       const { query } = req.query;
-      const myId = req.userId;
+      const currentUserId = req.userId || null;
 
       const page = parseInt(req.query.page, 10) || 1;
       const limit = parseInt(req.query.limit, 10) || 12;
       const offset = (page - 1) * limit;
 
       if (!query || query.trim() === '') {
-        const totalPosts = await Post.count();
-
-        const explorePosts = await Post.findAll({
-          attributes: ['id', 'mediaUrl', 'mediaType', 'caption', 'createdAt'],
-          order: [[sequelize.fn('RAND')]],
-          limit: limit,
-          offset: offset
+        const { count, rows } = await Post.findAndCountAll({
+          attributes: [
+            'id',
+            'mediaUrl',
+            'mediaType',
+            'caption',
+            'createdAt',
+            [sequelize.fn('COUNT', sequelize.col('likes.id')), 'likesCount'],
+            [sequelize.fn('COUNT', sequelize.col('comments.id')), 'commentsCount']
+          ],
+          include: [
+            {
+              model: User,
+              as: "author",
+              attributes: ['id', 'userName', 'profilePicture']
+            },
+            {
+              model: PostLike,
+              as: 'likes',
+              attributes: [],
+              duplicating: false
+            },
+            {
+              model: PostComment,
+              as: 'comments',
+              attributes: [],
+              duplicating: false
+            }
+          ],
+          group: ['Post.id', 'author.id'],
+          order: [['createdAt', 'DESC']],
+          limit,
+          offset,
+          distinct: true,
+          subQuery: false
         });
 
-        const formattedPosts = await Promise.all(
-          explorePosts.map(async (post) => {
-            const postJson = post.toJSON();
+        const plainPosts = rows.map(post => {
+          const postJson = post.toJSON();
+          return {
+            ...postJson,
+            likesCount: parseInt(postJson.likesCount, 10) || 0,
+            commentsCount: parseInt(postJson.commentsCount, 10) || 0
+          };
+        });
 
-            const likesCount = await PostLike.count({ where: { postId: post.id } });
-            const commentsCount = await PostComment.count({ where: { postId: post.id } });
+        if (currentUserId && !!plainPosts.length) {
+          const authorIds = plainPosts.map(post => post.author?.id).filter(Boolean);
 
-            return {
-              ...postJson,
-              likesCount,
-              commentsCount
-            };
-          })
-        );
+          const myFollowings = await Follower.findAll({
+            where: {
+              followerId: currentUserId,
+              followingId: authorIds
+            },
+            attributes: ['followingId']
+          });
+
+          const followingIdsSet = new Set(myFollowings.map(f => f.followingId));
+
+          plainPosts.forEach(post => {
+            if (post.author) {
+              post.author.isFollowing = followingIdsSet.has(post.author.id);
+            }
+          });
+        } else {
+          plainPosts.forEach(post => {
+            if (post.author) post.author.isFollowing = false;
+          });
+        }
+
+        const totalPosts = Array.isArray(count) ? count.length : count;
+        const totalPages = Math.ceil(totalPosts / limit);
 
         return res.status(200).json({
           success: true,
           type: 'explore',
-          data: formattedPosts,
+          data: plainPosts,
           pagination: {
             currentPage: page,
-            limit: limit,
-            totalItems: totalPosts,
-            totalPages: Math.ceil(totalPosts / limit),
-            hasNextPage: page * limit < totalPosts
+            totalPages: totalPages,
+            totalPosts: totalPosts,
+            hasMore: page < totalPages
           }
         });
       }
 
       const users = await User.findAll({
         where: {
-          id: { [Op.ne]: myId },
+          id: { [Op.ne]: currentUserId },
           userName: { [Op.like]: `%${query.trim()}%` }
         },
         attributes: ['id', 'userName', 'profilePicture'],
-        limit: limit,
-        offset: offset
+        limit,
+        offset
       });
+
+      const plainUsers = users.map(user => user.toJSON());
+
+      if (currentUserId && plainUsers.length > 0) {
+        const userIds = plainUsers.map(user => user.id);
+
+        const myFollowings = await Follower.findAll({
+          where: {
+            followerId: currentUserId,
+            followingId: userIds
+          },
+          attributes: ['followingId']
+        });
+
+        const followingIdsSet = new Set(myFollowings.map(f => f.followingId));
+
+        plainUsers.forEach(user => {
+          user.isFollowing = followingIdsSet.has(user.id);
+        });
+      } else {
+        plainUsers.forEach(user => {
+          user.isFollowing = false;
+        });
+      }
 
       return res.status(200).json({
         success: true,
         type: 'users',
-        data: users
+        data: plainUsers
       });
     } catch (error) {
       next(error);
     }
   },
-
-
 
 
   async forgotPassword(req, res, next) {

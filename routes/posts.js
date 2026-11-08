@@ -29,7 +29,9 @@ router.post(
   validation(schema.createPost),
   controller.createPost);
 
-router.get('/', controller.getAllPosts);
+router.get('/',
+  authorize,
+  controller.getAllPosts);
 
 router.get('/:id',
   authorize,
@@ -40,7 +42,9 @@ router.get('/:id',
 router.get('/track/:id', controller.getFreshTrackPreview);
 
 
-router.get('/user/:userId', controller.getUserPosts);
+router.get('/user/:userId',
+  authorize,
+  controller.getUserPosts);
 
 // router.get('/:postId/comments', controller.getPostComments);
 //

@@ -47,7 +47,11 @@ Post.init({
     references: { model: 'restaurants', key: 'id' }
   },
 
-  mediaUrl: { type: DataTypes.STRING, allowNull: false },
+  mediaUrl: {
+    type: DataTypes.TEXT,
+    allowNull: false,
+  },
+
   mediaType: { type: DataTypes.ENUM('image', 'video'), defaultValue: 'image' },
   caption: { type: DataTypes.TEXT, allowNull: true },
   location: { type: DataTypes.STRING, allowNull: true },

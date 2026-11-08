@@ -3,6 +3,8 @@ import fs from 'fs';
 import dayjs from "dayjs";
 import {Op, Sequelize} from "sequelize";
 import Message from "../models/Message.js";
+import Amenity from "../models/Amenity.js";
+import Hotels from "../models/Hotels.js";
 
 export default class FileHelper {
 
@@ -51,13 +53,79 @@ export default class FileHelper {
     stars = Math.round(stars * 2) / 2;
 
     if (stars > 5) stars = 5;
-    if (stars < 1) stars = 1;
+    if (stars < 1) stars = 2.5;
 
     return stars;
   };
 
 
-  static calculateRefund (option, checkInDate, cancelDate) {
+
+  static updateHotelStarsInDb = async (hotelId) => {
+  try {
+    const hotel = await Hotels.findByPk(hotelId, {
+      include: [
+        {
+          model: Amenity,
+          as: "Amenities",
+          attributes: ["key"],
+          through: { attributes: [] }
+        }
+      ]
+    });
+
+    if (!hotel) {
+      return null;
+    }
+
+    const baseStarsMap = {
+      hotel: 3,
+      resort: 4,
+      villa: 4,
+      apartment: 2,
+      hostel: 1,
+    };
+
+    let stars = baseStarsMap[hotel.property_class] || 2;
+
+    const amenities = hotel.Amenities || [];
+    const keys = amenities.map((a) => a.key);
+
+    const important = ["pool", "restaurant", "spa", "gym"];
+    const importantCount = important.filter((k) => keys.includes(k)).length;
+
+    if (importantCount >= 2) {
+      stars += 1;
+    } else if (importantCount === 1) {
+      stars += 0.5;
+    }
+
+    if (amenities.length >= 15) {
+      stars += 1;
+    } else if (amenities.length >= 8) {
+      stars += 0.5;
+    }
+
+    if (hotel.rating >= 9) {
+      stars += 0.5;
+    } else if (hotel.rating >= 8) {
+      stars += 0.3;
+    }
+
+    stars = Math.round(stars * 2) / 2;
+
+    if (stars > 5) stars = 5;
+    if (stars < 1) stars = 2.5;
+
+    await hotel.update({ stars });
+
+    return stars;
+  } catch (error) {
+    throw error;
+  }
+};
+
+
+static calculateRefund (option, checkInDate, cancelDate) {
     const checkIn = dayjs(checkInDate);
     const cancel = dayjs(cancelDate);
 

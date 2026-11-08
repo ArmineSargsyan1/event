@@ -315,7 +315,7 @@ export const getHotelRestaurant = async (req, res, next) => {
     }
 
     const restaurant = await Restaurant.findOne({
-      where: { hotel_id: hotel_id },
+      where: { hotelId: hotel_id },
       include: [
         {
           model: MenuItem,
@@ -440,7 +440,6 @@ export const getNearbyHotels = async (req, res, next) => {
       lon: { [Op.between]: [minLng, maxLng] }
     };
 
-    // 🛠️ ՀԱՐՑՈՒՄԸ ՄՆՈՒՄ Է ՁԵՐ ՄՈԴԵԼԻ ՕՐԻԳԻՆԱԼ ԴԱՇՏԵՐՈՎ
     const nearbyHotels = await Hotels.findAll({
       where: whereCondition,
       attributes: [
@@ -530,7 +529,7 @@ export const create = async (req, res, next) => {
       longitude: req.body.longitude,
       cuisine_type: req.body.cuisine_type,
       price_range: req.body.price_range,
-      hotel_id: req.body.hotel_id || null,
+      hotelId: req.body.hotel_id || null,
       image: req.files.image ? req.files.image.path : req.files.path,
       owner_id: req.body.owner_id
     });

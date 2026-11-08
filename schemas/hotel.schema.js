@@ -5,31 +5,31 @@ export default {
   // =========================
   // GET HOTELS
   // =========================
+
   getHotels: {
-
     query: Joi.object({
-
-      // SEARCH
       search: Joi.string()
+        .trim()
         .allow("")
         .optional(),
 
       city: Joi.string()
+        .trim()
         .allow("")
         .optional(),
 
-      // RATING
       minRating: Joi.number()
         .min(0)
         .max(10)
+        .empty("")
         .optional(),
 
       guestRating: Joi.number()
         .min(0)
         .max(10)
+        .empty("")
         .optional(),
 
-      // PROPERTY
       property_class: Joi.string()
         .valid(
           "hotel",
@@ -41,7 +41,6 @@ export default {
         .allow("")
         .optional(),
 
-      // CATEGORY
       type: Joi.string()
         .valid(
           "luxury",
@@ -53,71 +52,228 @@ export default {
         .allow("")
         .optional(),
 
-      // STARS
       stars: Joi.number()
+        .integer()
         .valid(1, 2, 3, 4, 5)
+        .empty("")
         .optional(),
 
-      // SORT
       sort: Joi.string()
-        .valid(
-          "low",
-          "high",
-          "rating"
-        )
+        .valid("", "low", "high", "rating")
         .allow("")
         .optional(),
 
-      // PRICE
       minPrice: Joi.number()
         .min(0)
+        .empty("")
         .optional(),
 
       maxPrice: Joi.number()
         .min(0)
+        .empty("")
         .optional(),
 
-      // AMENITIES
-      amenities: Joi.alternatives().try(
+      amenities: Joi.alternatives()
+        .try(
+          Joi.array().items(
+            Joi.number().integer().positive()
+          ),
+          Joi.string().allow("")
+        )
+        .optional(),
 
-        Joi.array().items(
-          Joi.number().integer()
-        ),
-
-        Joi.string()
-
-      ).optional(),
-
-      // BOOKING
       checkIn: Joi.date()
         .iso()
+        .empty("")
         .optional(),
 
       checkOut: Joi.date()
         .iso()
+        .empty("")
         .optional(),
-
 
       guests: Joi.number()
         .integer()
         .min(1)
+        .empty("")
         .optional(),
 
-      // PAGINATION
       page: Joi.number()
         .integer()
         .min(1)
+        .default(1)
+        .empty("")
         .optional(),
 
       limit: Joi.number()
         .integer()
         .min(1)
         .max(100)
+        .default(5)
+        .empty("")
         .optional(),
 
-    }),
+      // Քո controller-ի restaurant recommendation-ի համար
+      priceRange: Joi.string()
+        .valid("$", "$$", "$$$", "$$$$")
+        .allow("")
+        .optional(),
 
+      activeCategory: Joi.string()
+        .valid(
+          "luxury",
+          "wellness",
+          "family",
+          "business",
+          "romantic"
+        )
+        .allow("")
+        .optional(),
+
+      isGeoActive: Joi.boolean()
+        .truthy("true")
+        .falsy("false")
+        .optional(),
+    })
+      .custom((value, helpers) => {
+
+        if (
+          value.minPrice !== undefined &&
+          value.maxPrice !== undefined &&
+          Number(value.minPrice) > Number(value.maxPrice)
+        ) {
+          return helpers.error("any.invalid");
+        }
+
+        if (
+          value.checkIn !== undefined &&
+          value.checkOut !== undefined &&
+          new Date(value.checkIn) >= new Date(value.checkOut)
+        ) {
+          return helpers.error("any.invalid");
+        }
+
+        return value;
+      })
+      .messages({
+        "any.invalid":
+          "Invalid filters: minPrice must be <= maxPrice and checkIn must be before checkOut.",
+      }),
   },
+
+  // getHotels: {
+  //
+  //   query: Joi.object({
+  //
+  //     // SEARCH
+  //     search: Joi.string()
+  //       .allow("")
+  //       .optional(),
+  //
+  //     city: Joi.string()
+  //       .allow("")
+  //       .optional(),
+  //
+  //     // RATING
+  //     minRating: Joi.number()
+  //       .min(0)
+  //       .max(10)
+  //       .optional(),
+  //
+  //     guestRating: Joi.number()
+  //       .min(0)
+  //       .max(10)
+  //       .optional(),
+  //
+  //     // PROPERTY
+  //     property_class: Joi.string()
+  //       .valid(
+  //         "hotel",
+  //         "apartment",
+  //         "villa",
+  //         "hostel",
+  //         "resort"
+  //       )
+  //       .allow("")
+  //       .optional(),
+  //
+  //     // CATEGORY
+  //     type: Joi.string()
+  //       .valid(
+  //         "luxury",
+  //         "wellness",
+  //         "family",
+  //         "business",
+  //         "romantic"
+  //       )
+  //       .allow("")
+  //       .optional(),
+  //
+  //     // STARS
+  //     stars: Joi.number()
+  //       .valid(1, 2, 3, 4, 5)
+  //       .optional(),
+  //
+  //     // SORT
+  //     sort: Joi.string()
+  //       .valid(
+  //         "low",
+  //         "high",
+  //         "rating"
+  //       )
+  //       .allow("")
+  //       .optional(),
+  //
+  //     // PRICE
+  //     minPrice: Joi.number()
+  //       .min(0)
+  //       .optional(),
+  //
+  //     maxPrice: Joi.number()
+  //       .min(0)
+  //       .optional(),
+  //
+  //     // AMENITIES
+  //     amenities: Joi.alternatives().try(
+  //
+  //       Joi.array().items(
+  //         Joi.number().integer()
+  //       ),
+  //
+  //       Joi.string()
+  //
+  //     ).optional(),
+  //
+  //     // BOOKING
+  //     checkIn: Joi.date()
+  //       .iso()
+  //       .optional(),
+  //
+  //     checkOut: Joi.date()
+  //       .iso()
+  //       .optional(),
+  //
+  //
+  //     guests: Joi.number()
+  //       .integer()
+  //       .min(1)
+  //       .optional(),
+  //
+  //     // PAGINATION
+  //     page: Joi.number()
+  //       .integer()
+  //       .min(1)
+  //       .optional(),
+  //
+  //     limit: Joi.number()
+  //       .integer()
+  //       .min(1)
+  //       .max(100)
+  //       .optional(),
+  //
+  //   }),
+  //
+  // },
 
   // =========================
   // GET SINGLE HOTEL

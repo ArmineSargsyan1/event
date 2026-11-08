@@ -99,6 +99,16 @@ Room.init(
     underscored: true,
     paranoid: true,
     deletedAt: "deleted_at",
+
+    indexes: [
+      {
+        fields: ["status", "max_guests"],
+        name: "rooms_status_guests_idx"
+      },
+      {
+        fields: ["hotel_id"]
+      }
+    ]
   }
 );
 

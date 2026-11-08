@@ -795,10 +795,10 @@ export const getMyBookings = async (req, res) => {
     const hotelIds = [...new Set(rows.map(b => b.room?.hotel_id).filter(Boolean))];
 
     const restaurants = await Restaurant.findAll({
-      where: { hotel_id: { [Op.in]: hotelIds } }
+      where: { hotelId: { [Op.in]: hotelIds } }
     });
 
-    const restaurantMap = new Map(restaurants.map(r => [r.hotel_id, r.id]));
+    const restaurantMap = new Map(restaurants.map(r => [r.hotelId, r.id]));
 
     const cleanRows = rows.map((booking) => {
       let cancellationDeadline = null;
@@ -815,7 +815,6 @@ export const getMyBookings = async (req, res) => {
           .second(0)
           .format("YYYY-MM-DD HH:mm:ss");
       }
-
 
       return {
         id: booking.id,
@@ -869,3 +868,151 @@ export const getMyBookings = async (req, res) => {
     return res.status(500).json({ success: false, message: "Failed to fetch bookings" });
   }
 };
+
+
+
+// export const getMyBookings = async (req, res) => {
+//   try {
+//     const userId = req.userId;
+//
+//     const {
+//       page = 1,
+//       limit = 10,
+//       status,
+//       type,
+//     } = req.query;
+//
+//     const offset = (page - 1) * limit;
+//
+//     const where = {
+//       user_id: userId,
+//     };
+//
+//     const now = new Date();
+//     const todayDate = dayjs().format("YYYY-MM-DD");
+//
+//     if (status === "cancelled") {
+//       where.status = "cancelled";
+//     } else if (status === "expired") {
+//       where[Op.or] = [
+//         { status: "expired" },
+//         { status: "pending", expires_at: { [Op.lte]: now } }
+//       ];
+//     } else {
+//       if (status) {
+//         if (status === "pending") {
+//           where.status = "pending";
+//           where.expires_at = { [Op.gt]: now };
+//         } else {
+//           where.status = status;
+//         }
+//       }
+//
+//       if (type === "upcoming") {
+//         where.check_out = { [Op.gte]: todayDate };
+//
+//         if (!status) {
+//           where[Op.not] = [
+//             { status: "pending", expires_at: { [Op.lte]: now } }
+//           ];
+//         }
+//       }
+//
+//       if (type === "past") {
+//         delete where.status;
+//
+//         where[Op.or] = [
+//           { check_out: { [Op.lt]: todayDate } },
+//           { status: { [Op.in]: ["cancelled", "expired"] } }
+//         ];
+//       }
+//     }
+//
+//     const { rows, count } = await Booking.findAndCountAll({
+//       where,
+//       include: [
+//         { model: Room, as: "room" },
+//         { model: BookingExtra, as: "bookedExtras" }
+//       ],
+//       limit: parseInt(limit),
+//       offset: parseInt(offset),
+//       order: [["check_in", "DESC"]],
+//     });
+//
+//     const hotelIds = [...new Set(rows.map(b => b.room?.hotel_id).filter(Boolean))];
+//
+//     const restaurants = await Restaurant.findAll({
+//       where: { hotel_id: { [Op.in]: hotelIds } }
+//     });
+//
+//     const restaurantMap = new Map(restaurants.map(r => [r.hotel_id, r.id]));
+//
+//     const cleanRows = rows.map((booking) => {
+//       let cancellationDeadline = null;
+//
+//       if (booking.snapshot_cancellation_policy === "free") {
+//         const cancelDays = booking.snapshot_free_cancel_days || 0;
+//         const cancelTime = booking.snapshot_cancel_time || "23:59";
+//
+//         const [hours, minutes] = cancelTime.split(":");
+//         cancellationDeadline = dayjs(booking.check_in)
+//           .subtract(cancelDays, "day")
+//           .hour(parseInt(hours || 0))
+//           .minute(parseInt(minutes || 0))
+//           .second(0)
+//           .format("YYYY-MM-DD HH:mm:ss");
+//       }
+//
+//
+//       return {
+//         id: booking.id,
+//         hotelId: booking.room?.hotel_id || null,
+//         restaurantId: restaurantMap.get(booking.room?.hotel_id),
+//         checkIn: booking.check_in,
+//         checkOut: booking.check_out,
+//         guests: booking.guests,
+//         snapshotMealPlan: booking.snapshot_meal_plan || 'none',
+//         totalPrice: booking.total_price,
+//         status: booking.status,
+//         paymentStatus: booking.payment_status,
+//         createdAt: booking.createdAt,
+//         paidAt: booking.paid_at,
+//         cancelledAt: booking.cancelled_at,
+//         expiresAt: booking.expires_at,
+//         cancellationDeadline: cancellationDeadline,
+//         room: booking.room ? {
+//           id: booking.room.id,
+//           name: booking.room.name,
+//           roomType: booking.room.roomType,
+//           bedType: booking.room.bedType,
+//           size: booking.room.size,
+//         } : null,
+//         option: {
+//           id: booking.option_id,
+//           name: booking.snapshot_option_name,
+//           cancellationType: booking.snapshot_cancellation_policy,
+//           mealPlan: booking.snapshot_meal_plan,
+//         },
+//         extras: booking.bookedExtras ? booking.bookedExtras.map(e => ({
+//           id: e.id,
+//           name: e.name,
+//           price: Number(e.price || 0)
+//         })) : []
+//       };
+//     });
+//
+//     return res.json({
+//       success: true,
+//       data: cleanRows,
+//       pagination: {
+//         total: count,
+//         page: parseInt(page),
+//         pages: Math.ceil(count / limit),
+//       },
+//     });
+//
+//   } catch (e) {
+//     console.error(" Fetch bookings error:", e);
+//     return res.status(500).json({ success: false, message: "Failed to fetch bookings" });
+//   }
+// };

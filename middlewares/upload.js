@@ -21,7 +21,7 @@ export default function createCloudinaryUpload(folder) {
         folder: folder,
         resource_type: "auto",
 
-        allowed_formats: isVideo ? ["mp4", "mov", "avi", "mkv"] : ["jpg", "jpeg", "png", "webp"],
+        allowed_formats: isVideo ? ["mp4", "mov", "avi", "mkv", "avi"] : ["jpg", "jpeg", "png", "webp", "avif"],
 
         public_id: `${folder}_${Date.now()}_${uuidV4()}`,
 

@@ -26,6 +26,8 @@ const isAdmin = (req, res, next) => {
   });
 };
 
+router.get("/amenities", Controller.getAllAmenitiesAdmin);
+
 router.use(auth);
 router.use(isAdmin);
 
@@ -92,6 +94,36 @@ router.post("/restaurants/gallery",
   uploadRestaurantPhoto.array("photos", 5),
   Controller.syncRestaurantGallery
 );
+
+router.post(
+  "/bookings",
+  auth,
+  isAdmin,
+  Controller.createAdminBooking
+);
+
+router.get(
+  "/available-rooms",
+  auth,
+  isAdmin,
+  Controller.getAvailableRooms
+);
+
+router.post(
+  "/reservations",
+  auth,
+  isAdmin,
+  Controller.createAdminReservation
+);
+
+router.get(
+  "/restaurants/list",
+  auth,
+  isAdmin,
+  Controller. getAdminRestaurantsList
+);
+
+
 
 /* ==========================================================================
    USERS ROUTES
@@ -162,7 +194,7 @@ router.post("/amenities", Controller.createAmenity);
 router.put("/amenities/:id", Controller.updateAmenity);
 router.delete("/amenities/:id", Controller.deleteAmenity);
 
-router.get("/amenities", Controller.getAllAmenitiesAdmin);
+
 router.post("/amenities/seed", Controller.seedAmenities);
 
 // router.post("/create/review", createReview);

@@ -29,23 +29,6 @@ router.get(
 router.get("/recommended-bundle", Controller.getRecommendedContextualHotels);
 
 
-//
-// router.get(
-//   "/sponsored",
-//   Controller.getSponsoredHotels
-// );
-//
-// router.get(
-//   "/popular",
-//   Controller.getPopularHotels
-// );
-
-// router.get(
-//   "/top-rated",
-//   Controller.getTopRatedHotels
-// );
-
-
 /* ---------------- SINGLE HOTEL ---------------- */
 router.get("/:hotelId",
   // validation(schema.getSingleHotel),
@@ -59,12 +42,6 @@ router.get(
   Controller.getHotelGallery
 );
 
-
-// router.get(
-//   "/gallery",
-//   validation(schema.getHotelGallery),
-//   Controller.getHotelGallery,
-// );
 export default router;
 
 

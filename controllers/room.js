@@ -7,6 +7,7 @@ import Hotels from "../models/Hotels.js";
 import Booking from "../models/Booking.js";
 import dayjs from "dayjs";
 import HotelPhotos from "../models/HotelPhotos.js";
+import moment from "moment";
 
 
 
@@ -56,31 +57,21 @@ const calcRoomOptionPrice = (option, nights) => {
   };
 };
 
-export const getRooms = async (req, res) => {
 
+
+export const getRooms = async (req, res, next) => {
+  console.log(req.query,36)
   try {
     const {
-      hotel_id,
-      minPrice,
-      maxPrice,
-      guests,
-      bed_type,
-      check_in,
-      check_out,
-      page = 1,
-      limit = 10,
-      sort,
+      hotel_id, minPrice, maxPrice, guests, bed_type,
+      check_in, check_out, page = 1, limit = 10, sort,
     } = req.query;
 
     const limitInt = Math.max(parseInt(limit) || 10, 1);
     const pageInt = Math.max(parseInt(page) || 1, 1);
     const offset = (pageInt - 1) * limitInt;
 
-    const nights = check_in && check_out
-      ? dayjs(check_out).diff(dayjs(check_in), "day")
-      : 1;
-
-    let order = [["id", "ASC"]];
+    const nights = check_in && check_out ? moment(check_out).diff(moment(check_in), "day") : 1;
 
     const whereRoom = {
       status: "active",
@@ -89,64 +80,89 @@ export const getRooms = async (req, res) => {
       ...(bed_type && { bed_type }),
     };
 
-
     const whereOption = { status: "active" };
+    if (minPrice) whereOption.price = { ...whereOption.price, [Op.gte]: Number(minPrice) };
+    if (maxPrice) whereOption.price = { ...whereOption.price, [Op.lte]: Number(maxPrice) };
 
-    if (minPrice) {
-      whereOption.price = { ...whereOption.price, [Op.gte]: Number(minPrice) };
-    }
-    if (maxPrice) {
-      whereOption.price = { ...whereOption.price, [Op.lte]: Number(maxPrice) };
-    }
-
-    const rooms = await Room.findAll({
-      where: whereRoom,
-      include: [
-        {model: Hotels, as: "hotel" },
-        {model: HotelPhotos,
-          as: "images",
-          attributes: ["id", "path"],
-          required: false,
-          separate: true,
-          limit: 5,
-          order: [["sort_order", "ASC"]]
+    // ==================================================
+    // 1. AVAILABILITY FILTER (SQL LEVEL - NO MORE LOOP QUERIES!)
+    // ==================================================
+    if (check_in && check_out) {
+      const bookedRooms = await Booking.findAll({
+        attributes: ["room_id"],
+        where: {
+          status: { [Op.in]: ["pending", "confirmed"] },
+          check_in: { [Op.lt]: check_out },
+          check_out: { [Op.gt]: check_in },
         },
-        { model: Amenity, as: "amenities", through: { attributes: [] } },
-        {
-          model: RoomOption,
-          as: "options",
-          required: Object.keys(whereOption).length > 1,
-          where: Object.keys(whereOption).length ? whereOption : undefined,
-        },
+        group: ["room_id"],
+        raw: true,
+      });
 
+      const bookedRoomIds = bookedRooms.map((b) => Number(b.room_id));
 
-        { model: RoomExtra, as: "extras" },
-      ],
-      distinct: true,
-      limit: limitInt,
-      offset,
-      order,
-    });
+      if (bookedRoomIds.length > 0) {
+        whereRoom.id = { [Op.notIn]: bookedRoomIds };
+      }
 
-    const formattedRooms = [];
+    }
 
-    for (const room of rooms) {
+    // ==================================================
+    // 2. ORDERING (DATABASE LEVEL IF POSSIBLE)
+    // ==================================================
+    let order = [["id", "ASC"]];
+    let optionOrder = undefined;
+    if (sort === "price_asc") optionOrder = [["price", "ASC"]];
+    if (sort === "price_desc") optionOrder = [["price", "DESC"]];
+
+    // ==================================================
+    // 3. MAIN FETCH & TOTAL COUNT (RUNNING PARALLEL)
+    // ==================================================
+    const [rooms, totalCount] = await Promise.all([
+      Room.findAll({
+        where: whereRoom,
+        include: [
+          { model: Hotels, as: "hotel" },
+          {
+            model: HotelPhotos,
+            as: "images",
+            attributes: ["id", "path"],
+            required: false,
+            separate: true,
+            limit: 5,
+            order: [["sort_order", "ASC"]]
+          },
+          { model: Amenity, as: "amenities", through: { attributes: [] } },
+          {
+            model: RoomOption,
+            as: "options",
+            required: Object.keys(whereOption).length > 1,
+            where: Object.keys(whereOption).length ? whereOption : undefined,
+            order: optionOrder
+          },
+          { model: RoomExtra, as: "extras" },
+        ],
+        distinct: true,
+        limit: limitInt,
+        offset,
+        order,
+      }),
+      Room.count({
+        where: whereRoom,
+        include: Object.keys(whereOption).length > 1 ? [{ model: RoomOption, as: "options", where: whereOption }] : []
+      })
+    ]);
+
+    // ==================================================
+    // 4. DATA FORMATTING & PRICE CALCULATION
+    // ==================================================
+    const formattedRooms = rooms.map((room) => {
       const r = room.toJSON();
-
-
-      let available = true;
-      if (check_in && check_out) {
-        available = await isRoomAvailable(r.id, check_in, check_out);
-      }
-
-      if (!available) {
-        continue;
-      }
 
       const options = (r.options || []).map((opt) => {
         const priced = calcRoomOptionPrice(opt, nights);
         const freeCancellationUntil = check_in
-          ? dayjs(check_in).subtract(opt.free_cancel_days, "day").format("YYYY-MM-DD")
+          ? moment(check_in).subtract(opt.free_cancel_days, "day").format("YYYY-MM-DD")
           : null;
 
         return {
@@ -155,28 +171,16 @@ export const getRooms = async (req, res) => {
         };
       });
 
-      const lowestPrice = options.length > 0
-        ? Math.min(...options.map((o) => o.total_price))
-        : 0;
-
+      const lowestPrice = options.length > 0 ? Math.min(...options.map((o) => o.total_price)) : 0;
 
       const groupedAmenities = {};
       (r.amenities || []).forEach((a) => {
         const key = a.category || "Other";
-        if (!groupedAmenities[key]) {
-          groupedAmenities[key] = [];
-        }
+        if (!groupedAmenities[key]) groupedAmenities[key] = [];
         groupedAmenities[key].push({ id: a.id, name: a.name, key: a.key });
       });
 
-      const extras = (r.extras || []).map((e) => ({
-        id: e.id,
-        name: e.name,
-        type: e.type,
-        price: e.price,
-      }));
-
-      formattedRooms.push({
+      return {
         id: r.id,
         hotel_id: r.hotel_id,
         name: r.name,
@@ -185,15 +189,15 @@ export const getRooms = async (req, res) => {
         bed_type: r.bed_type,
         max_guests: r.max_guests,
         lowest_price: lowestPrice,
-        available,
+        available: true,
         images: r.images || [],
         amenities: r.amenities || [],
         groupedAmenities,
-        extras,
+        extras: (r.extras || []).map((e) => ({ id: e.id, name: e.name, type: e.type, price: e.price })),
         options,
         hotel: r.hotel,
-      });
-    }
+      };
+    });
 
     if (sort === "price_asc") {
       formattedRooms.sort((a, b) => a.lowest_price - b.lowest_price);
@@ -205,9 +209,10 @@ export const getRooms = async (req, res) => {
       success: true,
       page: pageInt,
       limit: limitInt,
-      total: formattedRooms.length,
+      total: totalCount,
       data: formattedRooms,
     });
+
   } catch (error) {
     console.log("GET ROOMS ERROR:", error);
     return res.status(500).json({
@@ -216,6 +221,7 @@ export const getRooms = async (req, res) => {
     });
   }
 };
+
 
 
 export const getSimilarRooms = async (req, res, next) => {
@@ -480,43 +486,41 @@ export const getRoomById = async (req, res) => {
 
 export const getRoomGallery = async (req, res) => {
   try {
-    const { room_id } = req.query;
+    const { roomId } = req.params;
+    const { category } = req.query;
+    const whereCondition = {
+      room_id: roomId
+    };
 
-    if (!room_id) {
-      return res.status(400).json({ success: false, message: "room_id is required" });
+    if (category) {
+      whereCondition.category = category;
     }
 
     const photos = await HotelPhotos.findAll({
-      where: { room_id },
+      where: whereCondition,
+      attributes: {
+        exclude: [
+          'createdAt',
+          'updatedAt',
+          'public_id',
+          'hotel_id',
+          'uploaded_by'
+        ]
+      },
       order: [["sort_order", "ASC"]],
     });
 
-    return res.status(200).json({ success: true, data: photos });
+    return res.status(200).json({
+      success: true,
+      data: photos
+    });
   } catch (error) {
-    return res.status(500).json({ success: false, message: error.message });
+    return res.status(500).json({
+      success: false,
+      message: error.message
+    });
   }
 };
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 
@@ -582,54 +586,19 @@ export const getRoomDashboardStats = async (req, res) => {
   }
 };
 
-export const uploadRoomImages = async (req, res, next) => {
-  try {
-    const { id } = req.params;
-    const { category } = req.body;
-    const authUserId = req.userId;
-    const authUserRole = req.user?.role;
 
 
-    if (!req.files || req.files.length === 0) {
-      return res.status(400).json({ success: false, message: "No files uploaded" });
-    }
 
-    const room = await Room.findByPk(id);
-    if (!room) {
-      return res.status(404).json({ success: false, message: "Room not found" });
-    }
 
-    const hotel = await Hotels.findByPk(room.hotel_id);
-    if (!hotel) {
-      return res.status(404).json({ success: false, message: "Hotel not found" });
-    }
 
-    const isHotelOwner = hotel.user_id === authUserId;
-    const isSuperAdmin = authUserRole === "superadmin";
 
-    if (!isHotelOwner && !isSuperAdmin) {
-      return res.status(403).json({
-        success: false,
-        message: "Access denied. You are not the admin of this hotel."
-      });
-    }
 
-    const images = req.files.map((file) => ({
-      room_id: Number(id),
-      hotel_id: room.hotel_id,
-      path: file.path,
-      public_id: file.filename || null,
-      category: category || "Bedrooms",
-      uploaded_by: authUserId || null
-    }));
 
-    await HotelPhotos.bulkCreate(images);
 
-    return res.json({ success: true, images });
-  } catch (e) {
-    next(e)
-  }
-};
+
+
+
+
 
 
 
@@ -717,315 +686,5 @@ export const uploadRoomImages = async (req, res, next) => {
 //     res.json(rooms);
 //   } catch (e) {
 //     res.status(500).json({ message: "Fetch failed" });
-//   }
-// };
-
-
-
-
-// export const createRoom = async (req, res) => {
-//   const t = await sequelize.transaction();
-//
-//   try {
-//     let {
-//       hotel_id,
-//       name,
-//       size,
-//       bed_type,
-//       max_guests,
-//       price,
-//       status = "active",
-//       amenities = [],
-//       options = [],
-//       extras = [],
-//     } = req.body;
-//
-//
-//     if (typeof amenities === "string") amenities = JSON.parse(amenities);
-//     if (typeof options === "string") options = JSON.parse(options);
-//     if (typeof extras === "string") extras = JSON.parse(extras);
-//
-//
-//     const room = await Room.create(
-//       {
-//         hotel_id: Number(hotel_id),
-//         name,
-//         size: Number(size),
-//         bed_type,
-//         max_guests: Number(max_guests),
-//         price: Number(price),
-//         status,
-//       },
-//       { transaction: t }
-//     );
-//
-//     const roomId = room.id;
-//
-//     // ======================
-//     // 2. AMENITIES
-//     // ======================
-//     if (amenities.length) {
-//       const am = await Amenity.findAll({
-//         where: { id: amenities },
-//         transaction: t,
-//       });
-//
-//       await room.setAmenities(am, { transaction: t });
-//     }
-//
-//     // ======================
-//     // 3. OPTIONS
-//     // ======================
-//
-//     if (options.length) {
-//       await RoomOption.bulkCreate(
-//         options.map((o) => ({
-//           name: o.name,
-//           price: Number(o.price),
-//
-//           meal_plan: o.meal_plan || "none",
-//           cancellation_type: o.cancellation_type || "partial",
-//           free_cancel_days: o.free_cancel_days ?? 1,
-//
-//           pay_later: o.pay_later ?? false,
-//           prepayment_required: o.prepayment_required ?? true,
-//
-//           room_id: roomId,
-//         })),
-//         { transaction: t }
-//       );
-//     }
-//
-//     // ======================
-//     // 4. EXTRAS
-//     // ======================
-//     if (extras.length) {
-//       await RoomExtra.bulkCreate(
-//         extras.map((e) => ({
-//           name: e.name,
-//           price: Number(e.price),
-//           type: e.type || "service",
-//           room_id: roomId,
-//         })),
-//         { transaction: t }
-//       );
-//     }
-//
-//     // ======================
-//     // 5. PHOTOS
-//     // ======================
-//     if (req.files?.length) {
-//       await Photo.bulkCreate(
-//         req.files.map((file) => ({
-//           room_id: roomId,
-//           path: file.path,
-//         })),
-//         { transaction: t }
-//       );
-//     }
-//
-//     await t.commit();
-//
-//     // ======================
-//     // 6. RETURN FULL ROOM
-//     // ======================
-//     const fullRoom = await Room.findByPk(roomId, {
-//       include: [
-//         { model: Amenity, as: "amenities", through: { attributes: [] } },
-//         { model: RoomOption, as: "options" },
-//         { model: RoomExtra, as: "extras" },
-//         { model: Photo, as: "images" },
-//       ],
-//     });
-//
-//     res.json({
-//       success: true,
-//       room: fullRoom,
-//     });
-//   } catch (e) {
-//     await t.rollback();
-//
-//     console.error("CREATE ROOM ERROR:", e);
-//
-//     res.status(500).json({
-//       message: "Create failed",
-//       error: e.message,
-//     });
-//   }
-// };
-//
-// export const updateRoom = async (req, res) => {
-//   const t = await sequelize.transaction();
-//
-//   try {
-//     const { id } = req.params;
-//
-//     let {
-//       name,
-//       size,
-//       bed_type,
-//       max_guests,
-//       price,
-//       status,
-//       amenities = [],
-//       options = [],
-//       extras = [],
-//     } = req.body;
-//
-//
-//     if (typeof amenities === "string") amenities = JSON.parse(amenities);
-//     if (typeof options === "string") options = JSON.parse(options);
-//     if (typeof extras === "string") extras = JSON.parse(extras);
-//
-//     const room = await Room.findByPk(id);
-//     if (!room) {
-//       await t.rollback();
-//       return res.status(404).json({ message: "Room not found" });
-//     }
-//
-//     await room.update(
-//       {
-//         name,
-//         size: size ? Number(size) : undefined,
-//         bed_type,
-//         max_guests: max_guests ? Number(max_guests) : undefined,
-//         price: price ? Number(price) : undefined,
-//         status,
-//       },
-//       { transaction: t }
-//     );
-//
-//     if (Array.isArray(amenities)) {
-//       const am = await Amenity.findAll({
-//         where: { id: amenities },
-//         transaction: t,
-//       });
-//
-//       await room.setAmenities(am, { transaction: t });
-//     }
-//
-//     if (Array.isArray(options)) {
-//       await RoomOption.destroy({
-//         where: { room_id: id },
-//         transaction: t,
-//       });
-//
-//       if (options.length) {
-//         await RoomOption.bulkCreate(
-//           options.map((o) => ({
-//             name: o.name,
-//             price: Number(o.price),
-//
-//             meal_plan: o.meal_plan || "none",
-//             cancellation_type: o.cancellation_type || "free",
-//             free_cancel_days: o.free_cancel_days ?? 1,
-//             cancel_time: o.cancel_time || "23:59",
-//
-//             pay_later: o.pay_later ?? false,
-//             prepayment_required: o.prepayment_required ?? true,
-//
-//             room_id: id,
-//           })),
-//           { transaction: t }
-//         );
-//       }
-//     }
-//
-//     if (Array.isArray(extras)) {
-//       await RoomExtra.destroy({
-//         where: { room_id: id },
-//         transaction: t,
-//       });
-//
-//       if (extras.length) {
-//         await RoomExtra.bulkCreate(
-//           extras.map((e) => ({
-//             name: e.name,
-//             price: Number(e.price),
-//             type: e.type || "service",
-//             room_id: id,
-//           })),
-//           { transaction: t }
-//         );
-//       }
-//     }
-//
-//     await t.commit();
-//
-//     const updated = await Room.findByPk(id, {
-//       include: [
-//         { model: Amenity, as: "amenities", through: { attributes: [] } },
-//         { model: RoomOption, as: "options" },
-//         { model: RoomExtra, as: "extras" },
-//         { model: Photo, as: "images" },
-//       ],
-//     });
-//
-//     return res.json({
-//       success: true,
-//       room: updated,
-//     });
-//   } catch (e) {
-//     await t.rollback();
-//
-//     console.error("UPDATE ROOM ERROR:", e);
-//
-//     return res.status(500).json({
-//       message: "Update failed",
-//       error: e.message,
-//     });
-//   }
-// };
-//
-//
-// export const deleteRoom = async (req, res) => {
-//   try {
-//     const { id } = req.params;
-//
-//     const room = await Room.findByPk(id);
-//     if (!room) return res.status(404).json({ message: "Not found" });
-//
-//     await room.destroy();
-//
-//     res.json({ success: true });
-//   } catch (e) {
-//     res.status(500).json({ message: "Delete failed" });
-//   }
-// };
-//
-//
-// export const restoreRoom = async (req, res) => {
-//   try {
-//     const { id } = req.params;
-//
-//     const room = await Room.findByPk(id, {
-//       paranoid: false,
-//     });
-//
-//     if (!room) {
-//       return res.status(404).json({ message: "Room not found" });
-//     }
-//
-//     await room.restore();
-//
-//     return res.json({ success: true });
-//   } catch (e) {
-//     console.error(e);
-//     return res.status(500).json({ message: "Restore failed" });
-//   }
-// };
-//
-// export const bulkArchiveRooms = async (req, res) => {
-//   try {
-//     const { ids } = req.body;
-//
-//     await Room.update(
-//       { status: "archived" },
-//       { where: { id: ids } }
-//     );
-//
-//     res.json({ success: true });
-//   } catch (e) {
-//     res.status(500).json({ message: "Bulk archive failed" });
 //   }
 // };

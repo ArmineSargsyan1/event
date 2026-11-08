@@ -6,28 +6,30 @@ import ReviewReplies from "../models/ReviewReplies.js";
 import Hotels from "../models/Hotels.js";
 import Room from "../models/Room.js";
 import Booking from "../models/Booking.js";
-import dayjs from "dayjs";
-import sequelize from "../clients/db.sequelize.mysql.js";
 import Restaurant from "../models/Restaurant.js";
 import Socket from "../services/Socket.js";
 import RestaurantReview from "../models/RestaurantReview.js";
 import Notification from "../models/Notification.js";
+import moment from "moment";
+import FileHelper from "../services/Utils.js";
 
-export const createReview = async (req, res) => {
 
+
+export const createReview = async (req, res, next) => {
   try {
     const userId = req.userId;
-    const {booking_id, room_id, score, comment, traveller_type, rating_category, liked_features} = req.body;
+    const { booking_id, room_id, score, comment, traveller_type, rating_category, liked_features } = req.body;
 
-    const today = dayjs().format("YYYY-MM-DD");
+    const today = moment().format("YYYY-MM-DD");
+
     const validBooking = await Booking.findOne({
       where: {
         id: Number(booking_id),
         user_id: userId,
         status: "confirmed",
-        check_out: {[Op.lte]: today}
+        check_out: { [Op.lte]: today }
       },
-      include: [{model: Room, as: "room", attributes: ["id", "hotel_id"]}]
+      include: [{ model: Room, as: "room", attributes: ["id", "hotel_id"] }]
     });
 
     if (!validBooking) {
@@ -38,23 +40,18 @@ export const createReview = async (req, res) => {
     }
 
     const hotelId = validBooking.room?.hotel_id;
-    const exactStayDate = dayjs(validBooking.check_in).format("YYYY-MM-DD");
+    const exactStayDate = moment(validBooking.check_in).format("YYYY-MM-DD");
+
+    const targetRoomId = room_id ? Number(room_id) : null;
 
     const reviewWhere = {
       hotel_id: hotelId,
       user_id: userId,
-      [Op.and]: [
-        sequelize.where(sequelize.fn('DATE', sequelize.col('stay_date')), exactStayDate)
-      ]
+      room_id: targetRoomId,
+      stay_date: exactStayDate
     };
 
-    if (room_id) {
-      reviewWhere.room_id = Number(room_id);
-    } else {
-      reviewWhere.room_id = null;
-    }
-
-    const existingReview = await Reviews.findOne({where: reviewWhere});
+    const existingReview = await Reviews.findOne({ where: reviewWhere });
 
     if (existingReview) {
       return res.status(409).json({
@@ -63,7 +60,7 @@ export const createReview = async (req, res) => {
       });
     }
 
-    const totalNights = dayjs(validBooking.check_out).diff(dayjs(validBooking.check_in), "day") || 1;
+    const totalNights = moment(validBooking.check_out).diff(moment(validBooking.check_in), "day") || 1;
 
     const review = await Reviews.create(
       {
@@ -76,50 +73,109 @@ export const createReview = async (req, res) => {
         verified: true,
         user_id: userId,
         hotel_id: hotelId,
-        room_id: room_id ? Number(room_id) : null,
+        room_id: targetRoomId,
         liked_features: Array.isArray(liked_features)
-          ? liked_features.map((f) => ({feature: f}))
+          ? liked_features.map((f) => ({ feature: f }))
           : [],
       },
-      {include: [{model: ReviewLiked, as: "liked_features"}]}
+      { include: [{ model: ReviewLiked, as: "liked_features" }] }
     );
 
 
-//sa avelacrac chstugac
+    try {
+      const stats = await Reviews.findOne({
+        where: { hotel_id: hotelId },
+        attributes: [
+          [fn("COUNT", col("id")), "count"],
+          [fn("AVG", col("score")), "avgScore"],
+          [fn("SUM", col("score")), "sumScore"]
+        ],
+        raw: true
+      });
+
+      const reviewCount = Number(stats?.count || 0);
+      const avgRating = Number(Number(stats?.avgScore || 0).toFixed(2));
+      const sumRating = Number(stats?.sumScore || 0);
+
+      await Hotels.update(
+        {
+          review_count: reviewCount,
+          rating: avgRating,
+          rating_sum: sumRating
+        },
+        { where: { id: hotelId } }
+      );
+
+      await FileHelper.updateHotelStarsInDb(hotelId);
+
+    } catch (dbUpdateErr) {
+      console.error("Failed to dynamically recalculate hotel ratings/stars:", dbUpdateErr);
+    }
+
+    // (NOTIFICATIONS & SOCKET)
+
     try {
       const hotel = await Hotels.findByPk(hotelId);
-      if (hotel && hotel.user_id) {
-        const ownerId = hotel.user_id;
 
-        const ownerNotification = await Notification.create({
-          userId: ownerId,
-          type: "message",
-          message: `New Guest Feedback: A user rated your property "${hotel.name}" with a score of ${score}/10.`,
-          link: "/owner/reviews",
-          isRead: false
+      if (hotel) {
+        const senderUser = await User.findByPk(userId, {
+          attributes: ["userName", "profilePicture"]
         });
 
-        await Socket.emit(`user_${ownerId}`, ownerNotification, "new_notification");
+        const ownerId = hotel.userId || hotel.user_id;
+
+        if (ownerId) {
+          const ownerNotification = await Notification.create({
+            userId: ownerId,
+            type: "message",
+            message: `New Guest Feedback: A user rated your property "${hotel.name}" with a score of ${score}/10.`,
+            link: "/owner/reviews",
+            isRead: false
+          });
+
+          const ownerPayload = {
+            event: "new_notification",
+            data: {
+              ...ownerNotification.toJSON(),
+              sender: senderUser ? {
+                userName: senderUser.userName,
+                profilePicture: senderUser.profilePicture
+              } : null
+            }
+          };
+
+          if (typeof Socket !== "undefined" && Socket && typeof Socket.emit === "function") {
+            await Socket.emit(`user_${ownerId}`, ownerPayload, "new_message");
+          }
+        }
       }
 
       if (Number(score) < 5) {
-        const adminId = 9;
+        console.log("🚨 Low score alert triggered for Admin:", score);
+        const adminId = 69;
         const hotelName = hotel ? hotel.name : "Hotel";
 
         const adminNotification = await Notification.create({
           userId: adminId,
           type: "alert",
-          message: ` Critical Alert: Low score review (${score}★) posted for "${hotelName}"`,
+          message: `Critical Alert: Low score review (${score}★) posted for "${hotelName}"`,
           link: "/admin/reviews",
           isRead: false
         });
 
-        await Socket.emit(`user_${adminId}`, adminNotification, "new_notification");
+        const adminPayload = {
+          event: "new_notification",
+          data: adminNotification.toJSON()
+        };
+
+        if (typeof Socket !== "undefined" && Socket && typeof Socket.emit === "function") {
+          await Socket.emit(`user_${adminId}`, adminPayload, "new_message");
+        }
       }
+
     } catch (notiErr) {
       console.error("Failed to push client feedback real-time notification:", notiErr);
     }
-
 
 
     return res.status(201).json({
@@ -129,9 +185,11 @@ export const createReview = async (req, res) => {
     });
 
   } catch (error) {
-    return res.status(500).json({success: false, message: error.message});
+    console.error("ERROR IN createReview:", error);
+    return res.status(500).json({ success: false, message: error.message });
   }
 };
+
 
 
 export const getReviews = async (req, res) => {
