@@ -12,6 +12,8 @@ import User from "../models/User.js";
 import Hotels from "../models/Hotels.js";
 import HotelPhotos from "../models/HotelPhotos.js";
 import {cloudinary} from "../middlewares/upload.js";
+import Delivery from "../models/Delivery.js";
+import CourierProfile from "../models/CourierProfile.js";
 
 
 export const getAllRestaurants = async (req, res, next) => {
@@ -307,15 +309,15 @@ export const getOne = async (req, res, next) => {
 
 export const getHotelRestaurant = async (req, res, next) => {
   try {
-    const { hotel_id} = req.query;
+    const { hotelId} = req.query;
 
 
-    if (!hotel_id) {
-      return res.status(400).json({ success: false, message: "hotel_id parameter is required." });
+    if (!hotelId) {
+      return res.status(400).json({ success: false, message: "hotelId parameter is required." });
     }
 
     const restaurant = await Restaurant.findOne({
-      where: { hotelId: hotel_id },
+      where: { hotelId: hotelId },
       include: [
         {
           model: MenuItem,
@@ -506,6 +508,194 @@ export const getNearbyHotels = async (req, res, next) => {
     next(err);
   }
 };
+
+
+
+export const getMyRestaurantOrders = async (req, res, next) => {
+  try {
+    const userId = req.userId;
+    const page = parseInt(req.query.page, 10) || 1;
+    const limit = parseInt(req.query.limit, 10) || 10;
+    const offset = (page - 1) * limit;
+
+    const { rows, count } = await Order.findAndCountAll({
+      where: { userId },
+      attributes: {
+        include: [
+          [
+            sequelize.literal("IF(booking_id IS NOT NULL, 'Room Service', delivery_address)"),
+            "deliveryAddress"
+          ]
+        ]
+      },
+      include: [
+        {
+          model: Restaurant,
+          as: "restaurant",
+          attributes: ["id", "name", "address", "city"]
+        },
+        {
+          model: Delivery,
+          as: "delivery"
+        }
+      ],
+      limit,
+      offset,
+      order: [["createdAt", "DESC"]]
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: rows,
+      pagination: {
+        total: count,
+        page,
+        pages: Math.ceil(count / limit)
+      }
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+
+
+
+export const getOrderDeliveryDetails = async (req, res, next) => {
+  try {
+    const { orderId } = req.params;
+
+    const deliveryDetails = await Delivery.findOne({
+      where: { orderId },
+      include: [
+        {
+          model: sequelize.models.Order,
+          as: "order",
+          attributes: ["id", "status", "amount", "deliveryAddress"],
+        },
+        {
+          model: User,
+          as: "courier",
+          attributes: ["id", "userName", "phoneNumber", "profilePicture"],
+          include: [
+            {
+              model: sequelize.models.CourierProfile,
+              as: "courierProfile",
+              attributes: [
+                "id",
+                "transportType",
+                "status",
+                "currentLatitude",
+                "currentLongitude",
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    if (!deliveryDetails) {
+      return res
+        .status(404)
+        .json({ success: false, message: "Delivery details not found for this order." });
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: deliveryDetails,
+    });
+  } catch (err) {
+    console.error("Error in getOrderDeliveryDetails:", err);
+    next(err);
+  }
+};
+
+
+// export const getOrderDeliveryDetails = async (req, res, next) => {
+//   try {
+//     const { orderId } = req.params;
+//
+//     const deliveryDetails = await Delivery.findOne({
+//       where: { orderId },
+//       include: [
+//         {
+//           model: User,
+//           as: "courier",
+//           attributes: ["id", "userName", "phoneNumber", "profilePicture"],
+//           include: [
+//             {
+//               model: sequelize.models.CourierProfile,
+//               as: "courierProfile"
+//             }
+//           ]
+//         }
+//       ]
+//     });
+//
+//     if (!deliveryDetails) {
+//       return res.status(404).json({ success: false, message: "Delivery details not found for this order." });
+//     }
+//
+//     return res.status(200).json({
+//       success: true,
+//       data: deliveryDetails
+//     });
+//   } catch (err) {
+//     console.log(err.response)
+//     next(err);
+//   }
+// };
+
+
+
+
+// export const getMyRestaurantOrders = async (req, res, next) => {
+//   try {
+//     const userId = req.userId;
+//     const page = parseInt(req.query.page, 10) || 1;
+//     const limit = parseInt(req.query.limit, 10) || 10;
+//     const offset = (page - 1) * limit;
+//
+//     const { rows, count } = await Order.findAndCountAll({
+//       where: { userId },
+//       attributes: {
+//         include: [
+//           [
+//             sequelize.literal("IF(booking_id IS NOT NULL, 'Room Service', delivery_address)"),
+//             "deliveryAddress"
+//           ]
+//         ]
+//       },
+//       include: [
+//         {
+//           model: Restaurant,
+//           as: "restaurant",
+//           attributes: ["id", "name", "address", "city"]
+//         },
+//         {
+//           model: Delivery,
+//           as: "delivery",
+//           required: false
+//         }
+//       ],
+//       limit,
+//       offset,
+//       order: [["createdAt", "DESC"]]
+//     });
+//
+//     return res.status(200).json({
+//       success: true,
+//       data: rows,
+//       pagination: {
+//         total: count,
+//         page,
+//         pages: Math.ceil(count / limit)
+//       }
+//     });
+//   } catch (err) {
+//     next(err);
+//   }
+// };
 
 
 

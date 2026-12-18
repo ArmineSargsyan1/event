@@ -6,6 +6,7 @@ class Order extends Model {
     Order.belongsTo(models.Booking, { foreignKey: "booking_id", onDelete: "SET NULL" });
     Order.belongsTo(models.User, { foreignKey: "user_id", as: "user", onDelete: "SET NULL" });
     Order.belongsTo(models.Restaurant, { foreignKey: "restaurant_id", as: "restaurant", onDelete: "CASCADE" });
+    Order.hasOne(models.Delivery, { foreignKey: "order_id", as: "delivery" });
   }
 }
 

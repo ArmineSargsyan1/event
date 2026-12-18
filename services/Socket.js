@@ -58,6 +58,16 @@ class Socket {
         console.log(`User ${userId} joined room via legacy join event!`);
       });
 
+      client.on('join_order', (orderId) => {
+        client.join(`order_${orderId}`);
+        console.log(`User ${id} joined order room -> order_${orderId}`);
+      });
+
+      client.on('leave_order', (orderId) => {
+        client.leave(`order_${orderId}`);
+        console.log(`User ${id} left order room -> order_${orderId}`);
+      });
+
       client.on('send_direct_message', async (data) => {
         const { receiverId, text, senderId } = data;
         try {

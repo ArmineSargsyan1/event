@@ -5,9 +5,6 @@ import * as paymentController from "../controllers/payment.js";
 
 const router = express.Router();
 
-// =========================
-// TEST PAGES
-// =========================
 router.get(
   "/",
 (req, res) =>
@@ -41,9 +38,7 @@ router.get(
     )
 );
 
-// =========================
-// CREATE STRIPE SESSION
-// =========================
+
 router.post(
   "/create-booking-session",
   authorize,
@@ -60,6 +55,8 @@ router.post(
   authorize,
   paymentController.createRestaurantOrder
 );
+
+router.post("/:orderId/confirm-payment", authorize, paymentController.confirmOrderPayment);
 
 router.post("/webhook-restaurant", express.raw({ type: "application/json" }), paymentController.stripeRestaurantWebhook);
 

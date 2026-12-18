@@ -115,8 +115,6 @@ export const createDraftBooking = async (req, res) => {
 };
 
 
-
-
 export const getBookingDetails = async (req, res) => {
   try {
     const bookingId = req.params.id;
@@ -288,7 +286,6 @@ export const verifySmsCode = async (req, res, next) => {
 
 
 export const createBooking = async (req, res) => {
-
   const transaction = await sequelize.transaction();
 
   try {
@@ -301,12 +298,10 @@ export const createBooking = async (req, res) => {
       customer_name,
       customer_email,
       customer_phone,
-      selected_extras
+      selected_extras,
     } = req.body;
 
-
     const user_id = req.userId;
-
     const expires_at = new Date(Date.now() + 15 * 60 * 1000);
 
     const room = await Room.findByPk(room_id, {
@@ -319,12 +314,10 @@ export const createBooking = async (req, res) => {
       return res.status(404).json({ message: "Room not found" });
     }
 
-
     if (room.max_guests && guests > room.max_guests) {
       await transaction.rollback();
       return res.status(400).json({ message: "Too many guests" });
     }
-
 
     await Booking.update(
       { status: "expired" },
@@ -337,13 +330,11 @@ export const createBooking = async (req, res) => {
       }
     );
 
-
     const conflict = await Booking.findOne({
       where: {
         room_id,
         check_in: { [Op.lt]: check_out },
         check_out: { [Op.gt]: check_in },
-
         [Op.or]: [
           { status: "confirmed" },
           {
@@ -352,15 +343,15 @@ export const createBooking = async (req, res) => {
               {
                 [Op.or]: [
                   { expires_at: null },
-                  { expires_at: { [Op.gt]: new Date() } }
-                ]
-              }
-            ]
-          }
-        ]
+                  { expires_at: { [Op.gt]: new Date() } },
+                ],
+              },
+            ],
+          },
+        ],
       },
       transaction,
-      lock: transaction.LOCK.UPDATE, //2user dont
+      lock: transaction.LOCK.UPDATE,
     });
 
     if (conflict) {
@@ -371,6 +362,7 @@ export const createBooking = async (req, res) => {
     const ratePlan = await RoomOption.findOne({
       where: {
         id: rate_plan_id,
+        room_id,
         status: "active",
       },
       transaction,
@@ -382,8 +374,31 @@ export const createBooking = async (req, res) => {
       return res.status(404).json({ message: "Rate plan not found" });
     }
 
+    let actualRatePrice = Number(ratePlan.price || 0);
+
+    if (ratePlan.meal_plan !== "none") {
+      const baseOption = await RoomOption.findOne({
+        where: {
+          room_id,
+          meal_plan: "none",
+          status: "active",
+        },
+        transaction,
+      });
+
+      const baseRoomPrice = Number(baseOption?.price || 0);
+      if (baseRoomPrice > 0 && actualRatePrice < baseRoomPrice) {
+        actualRatePrice = baseRoomPrice + actualRatePrice;
+      }
+    }
+
+    const ratePlanData = {
+      ...ratePlan.toJSON(),
+      price: actualRatePrice,
+    };
+
     const priceData = FileHelper.calculateBookingPrice(
-      ratePlan,
+      ratePlanData,
       check_in,
       check_out,
       guests
@@ -395,9 +410,10 @@ export const createBooking = async (req, res) => {
     if (selected_extras && Array.isArray(selected_extras) && selected_extras.length > 0) {
       extras = await RoomExtra.findAll({
         where: {
-          id: { [Op.in]: selected_extras }
+          id: { [Op.in]: selected_extras },
+          room_id,
         },
-        transaction
+        transaction,
       });
 
       const extrasSum = extras.reduce((sum, item) => sum + Number(item.price || 0), 0);
@@ -409,13 +425,11 @@ export const createBooking = async (req, res) => {
         user_id,
         room_id,
         option_id: rate_plan_id,
-
         snapshot_option_name: ratePlan.name,
         snapshot_meal_plan: ratePlan.meal_plan,
         snapshot_cancellation_policy: ratePlan.cancellation_type,
         snapshot_free_cancel_days: ratePlan.free_cancel_days,
         snapshot_cancel_time: ratePlan.cancel_time,
-
         customer_name,
         customer_email,
         customer_phone,
@@ -431,9 +445,8 @@ export const createBooking = async (req, res) => {
       { transaction }
     );
 
-
     if (extras.length > 0) {
-      const snapshotPayloads = extras.map(item => ({
+      const snapshotPayloads = extras.map((item) => ({
         booking_id: booking.id,
         extra_id: item.id,
         name: item.name,
@@ -450,7 +463,6 @@ export const createBooking = async (req, res) => {
       booking_id: booking.id,
       booking,
     });
-
   } catch (error) {
     await transaction.rollback();
     return res.status(500).json({
@@ -459,6 +471,181 @@ export const createBooking = async (req, res) => {
     });
   }
 };
+
+
+
+// export const createBooking = async (req, res) => {
+//
+//   const transaction = await sequelize.transaction();
+//
+//   try {
+//     const {
+//       room_id,
+//       rate_plan_id,
+//       check_in,
+//       check_out,
+//       guests,
+//       customer_name,
+//       customer_email,
+//       customer_phone,
+//       selected_extras
+//     } = req.body;
+//
+//
+//     const user_id = req.userId;
+//
+//     const expires_at = new Date(Date.now() + 15 * 60 * 1000);
+//
+//     const room = await Room.findByPk(room_id, {
+//       transaction,
+//       lock: transaction.LOCK.UPDATE,
+//     });
+//
+//     if (!room) {
+//       await transaction.rollback();
+//       return res.status(404).json({ message: "Room not found" });
+//     }
+//
+//
+//     if (room.max_guests && guests > room.max_guests) {
+//       await transaction.rollback();
+//       return res.status(400).json({ message: "Too many guests" });
+//     }
+//
+//
+//     await Booking.update(
+//       { status: "expired" },
+//       {
+//         where: {
+//           status: "pending",
+//           expires_at: { [Op.lt]: new Date() },
+//         },
+//         transaction,
+//       }
+//     );
+//
+//
+//     const conflict = await Booking.findOne({
+//       where: {
+//         room_id,
+//         check_in: { [Op.lt]: check_out },
+//         check_out: { [Op.gt]: check_in },
+//
+//         [Op.or]: [
+//           { status: "confirmed" },
+//           {
+//             [Op.and]: [
+//               { status: "pending" },
+//               {
+//                 [Op.or]: [
+//                   { expires_at: null },
+//                   { expires_at: { [Op.gt]: new Date() } }
+//                 ]
+//               }
+//             ]
+//           }
+//         ]
+//       },
+//       transaction,
+//       lock: transaction.LOCK.UPDATE, //2user dont
+//     });
+//
+//     if (conflict) {
+//       await transaction.rollback();
+//       return res.status(409).json({ message: "Room already booked for these dates" });
+//     }
+//
+//     const ratePlan = await RoomOption.findOne({
+//       where: {
+//         id: rate_plan_id,
+//         status: "active",
+//       },
+//       transaction,
+//       lock: transaction.LOCK.UPDATE,
+//     });
+//
+//     if (!ratePlan) {
+//       await transaction.rollback();
+//       return res.status(404).json({ message: "Rate plan not found" });
+//     }
+//
+//     const priceData = FileHelper.calculateBookingPrice(
+//       ratePlan,
+//       check_in,
+//       check_out,
+//       guests
+//     );
+//
+//     let finalTotalPrice = Number(priceData.total);
+//
+//     let extras = [];
+//     if (selected_extras && Array.isArray(selected_extras) && selected_extras.length > 0) {
+//       extras = await RoomExtra.findAll({
+//         where: {
+//           id: { [Op.in]: selected_extras }
+//         },
+//         transaction
+//       });
+//
+//       const extrasSum = extras.reduce((sum, item) => sum + Number(item.price || 0), 0);
+//       finalTotalPrice += extrasSum;
+//     }
+//
+//     const booking = await Booking.create(
+//       {
+//         user_id,
+//         room_id,
+//         option_id: rate_plan_id,
+//
+//         snapshot_option_name: ratePlan.name,
+//         snapshot_meal_plan: ratePlan.meal_plan,
+//         snapshot_cancellation_policy: ratePlan.cancellation_type,
+//         snapshot_free_cancel_days: ratePlan.free_cancel_days,
+//         snapshot_cancel_time: ratePlan.cancel_time,
+//
+//         customer_name,
+//         customer_email,
+//         customer_phone,
+//         check_in,
+//         check_out,
+//         guests,
+//         total_price: finalTotalPrice,
+//         status: "pending",
+//         payment_status: "pending",
+//         expires_at,
+//         lock_token: crypto.randomUUID(),
+//       },
+//       { transaction }
+//     );
+//
+//
+//     if (extras.length > 0) {
+//       const snapshotPayloads = extras.map(item => ({
+//         booking_id: booking.id,
+//         extra_id: item.id,
+//         name: item.name,
+//         price: Number(item.price || 0),
+//       }));
+//
+//       await BookingExtra.bulkCreate(snapshotPayloads, { transaction });
+//     }
+//
+//     await transaction.commit();
+//
+//     return res.status(201).json({
+//       success: true,
+//       booking_id: booking.id,
+//       booking,
+//     });
+//
+//   } catch (error) {
+//     await transaction.rollback();
+//     return res.status(500).json({
+//       success: false,
+//       message: "Booking creation failed",
+//     });
+//   }
+// };
 
 
 export const getSuccessToken = async (req, res) => {

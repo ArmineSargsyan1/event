@@ -7,6 +7,16 @@ import Landmark from "../models/Landmarks.js";
 
 
 
+const getDistanceSql = (latCol, lngCol, targetLat, targetLng) => `
+  (6371 * ACOS(
+    LEAST(1.0, GREATEST(-1.0,
+      COS(RADIANS(${targetLat})) * COS(RADIANS(${latCol})) *
+      COS(RADIANS(${lngCol}) - RADIANS(${targetLng})) +
+      SIN(RADIANS(${targetLat})) * SIN(RADIANS(${latCol}))
+    ))
+  ))
+`;
+
 export const getNearbyLandmarksBySqlWithTime = async (req, res) => {
   try {
     const { lat, lng, type } = req.query;
@@ -14,15 +24,18 @@ export const getNearbyLandmarksBySqlWithTime = async (req, res) => {
     const hotelLat = lat ? parseFloat(lat) : null;
     const hotelLng = lng ? parseFloat(lng) : null;
 
+    const hasCoords = hotelLat !== null && hotelLng !== null && !isNaN(hotelLat) && !isNaN(hotelLng);
 
-    const hasCoords = hotelLat !== null && hotelLng !== null;
+    const distanceSql = hasCoords
+      ? getDistanceSql("latitude", "longitude", hotelLat, hotelLng)
+      : "0";
 
     const landmarkDistanceLiteral = hasCoords
-      ? literal(`ROUND(ST_Distance_Sphere(POINT(longitude, latitude), POINT(${hotelLng}, ${hotelLat})) / 1000, 1)`)
+      ? literal(`ROUND(${distanceSql}, 1)`)
       : literal("0");
 
     const attractionDistanceLiteral = hasCoords
-      ? literal(`ROUND(ST_Distance_Sphere(POINT(longitude, latitude), POINT(${hotelLng}, ${hotelLat})) / 1000, 1)`)
+      ? literal(`ROUND(${distanceSql}, 1)`)
       : literal("0");
 
     const landmarkWhere = {};
@@ -46,7 +59,7 @@ export const getNearbyLandmarksBySqlWithTime = async (req, res) => {
           where: {
             ...landmarkWhere,
             [Op.and]: [
-              literal(`ST_Distance_Sphere(POINT(longitude, latitude), POINT(${hotelLng}, ${hotelLat})) <= 20000`)
+              literal(`${distanceSql} <= 20`)
             ]
           },
           limit: 30
@@ -67,7 +80,7 @@ export const getNearbyLandmarksBySqlWithTime = async (req, res) => {
           ...attractionWhere,
           ...(hasCoords && {
             [Op.and]: [
-              literal(`ST_Distance_Sphere(POINT(longitude, latitude), POINT(${hotelLng}, ${hotelLat})) <= 30000`)
+              literal(`${distanceSql} <= 30`)
             ]
           })
         },
@@ -119,255 +132,6 @@ export const getNearbyLandmarksBySqlWithTime = async (req, res) => {
   }
 };
 
-
-// export const getNearbyLandmarksBySqlWithTime = async (req, res) => {
-//   try {
-//     const { lat, lng, type } = req.query;
-//
-//     const hotelLat = lat ? parseFloat(lat) : null;
-//     const hotelLng = lng ? parseFloat(lng) : null;
-//
-//     if (lat && lng && (isNaN(hotelLat) || isNaN(hotelLng))) {
-//       return res.status(400).json({ error: "Invalid coordinates format." });
-//     }
-//
-//     const hasCoords = hotelLat !== null && hotelLng !== null;
-//
-//     const landmarkDistanceLiteral = hasCoords
-//       ? literal(`ROUND(ST_Distance_Sphere(POINT(longitude, latitude), POINT(${hotelLng}, ${hotelLat})) / 1000, 1)`)
-//       : literal("0");
-//
-//     const attractionDistanceLiteral = hasCoords
-//       ? literal(`ROUND(ST_Distance_Sphere(POINT(longitude, latitude), POINT(${hotelLng}, ${hotelLat})) / 1000, 1)`)
-//       : literal("0");
-//
-//     const landmarkWhere = {};
-//     const attractionWhere = {};
-//
-//     if (type && type !== "all") {
-//       landmarkWhere.type = type;
-//       attractionWhere.category = type;
-//     }
-//
-//     const [landmarks, attractions] = await Promise.all([
-//       hasCoords
-//         ? Landmark.findAll({
-//           attributes: [
-//             "id", "name", "type", "city", "latitude", "longitude",
-//             [literal("NULL"), "image"],
-//             [literal("NULL"), "slug"],
-//             [landmarkDistanceLiteral, "distance_km"],
-//             [literal("CASE WHEN type = 'airport' THEN 'drive' ELSE 'walk' END"), "transport_type"]
-//           ],
-//           where: {
-//             ...landmarkWhere,
-//             [Op.and]: [
-//               literal(`ST_Distance_Sphere(POINT(longitude, latitude), POINT(${hotelLng}, ${hotelLat})) <= 20000`)
-//             ]
-//           }
-//         })
-//         : Promise.resolve([]),
-//
-//       Attraction.findAll({
-//         attributes: [
-//           [literal("id + 10000"), "id"],
-//           "name", "image", "slug",
-//           ["category", "type"],
-//           ["region", "city"],
-//           "latitude", "longitude",
-//           [attractionDistanceLiteral, "distance_km"],
-//           [literal("'walk'"), "transport_type"]
-//         ],
-//         where: {
-//           ...attractionWhere,
-//           ...(hasCoords && {
-//             [Op.and]: [
-//               literal(`ST_Distance_Sphere(POINT(longitude, latitude), POINT(${hotelLng}, ${hotelLat})) <= 30000`)
-//             ]
-//           })
-//         }
-//       })
-//     ]);
-//
-//     const combinedPlaces = [
-//       ...landmarks.map(l => l.toJSON()),
-//       ...attractions.map(a => a.toJSON())
-//     ];
-//
-//     const processedPlaces = combinedPlaces.map(place => {
-//       const distance = parseFloat(place.distance_km);
-//
-//       if (distance === 0) {
-//         return {
-//           ...place,
-//           distance_km: null,
-//           duration_min: null
-//         };
-//       }
-//
-//       const duration = place.transport_type === 'drive'
-//         ? Math.round(distance * 1.5)
-//         : Math.round(distance * 12);
-//
-//       return {
-//         ...place,
-//         duration_min: duration === 0 ? 1 : duration
-//       };
-//     });
-//
-//     processedPlaces.sort((a, b) => {
-//       if (a.distance_km && b.distance_km) {
-//         return a.distance_km - b.distance_km;
-//       }
-//       return a.id - b.id;
-//     });
-//
-//     return res.status(200).json({
-//       success: true,
-//       data: processedPlaces
-//     });
-//
-//   } catch (error) {
-//     console.error("Error with Sequelize Universal Places-Only System:", error);
-//     return res.status(500).json({ error: "Internal Server Error" });
-//   }
-// };
-
-
-// export const getNearbyLandmarksBySqlWithTime = async (req, res) => {
-//   try {
-//     const { lat, lng, city, type } = req.query;
-//
-//     const hotelLat = lat ? parseFloat(lat) : null;
-//     const hotelLng = lng ? parseFloat(lng) : null;
-//
-//     if (lat && lng && (isNaN(hotelLat) || isNaN(hotelLng))) {
-//       return res.status(400).json({ error: "Invalid coordinates format." });
-//     }
-//
-//     const hasCoords = hotelLat !== null && hotelLng !== null;
-//
-//     const landmarkDistanceLiteral = hasCoords
-//       ? literal(`ROUND(6371 * acos(LEAST(1.0, GREATEST(-1.0,
-//           cos(radians(${hotelLat})) * cos(radians(latitude)) *
-//           cos(radians(longitude) - radians(${hotelLng})) +
-//           sin(radians(${hotelLat})) * sin(radians(latitude))
-//         ))), 1)`)
-//       : literal("0");
-//
-//     const attractionDistanceLiteral = hasCoords
-//       ? literal(`ROUND(6371 * acos(LEAST(1.0, GREATEST(-1.0,
-//           cos(radians(${hotelLat})) * cos(radians(latitude)) *
-//           cos(radians(longitude) - radians(${hotelLng})) +
-//           sin(radians(${hotelLat})) * sin(radians(latitude))
-//         ))), 1)`)
-//       : literal("0");
-//
-//     const landmarkWhere = {};
-//     const attractionWhere = {};
-//
-//     if (type && type !== "all") {
-//       landmarkWhere.type = type;
-//       attractionWhere.category = type;
-//     }
-//
-//     const [landmarks, attractions] = await Promise.all([
-//
-//       hasCoords
-//         ? Landmark.findAll({
-//           attributes: [
-//             "id", "name", "type", "city", "latitude", "longitude",
-//             [literal("NULL"), "image"],
-//             [literal("NULL"), "slug"],
-//             [landmarkDistanceLiteral, "distance_km"],
-//             [literal("CASE WHEN type = 'airport' THEN 'drive' ELSE 'walk' END"), "transport_type"]
-//           ],
-//           where: {
-//             ...landmarkWhere,
-//             ...(hasCoords && {
-//               [Op.and]: [
-//                 literal(`6371 * acos(LEAST(1.0, GREATEST(-1.0,
-//                     cos(radians(${hotelLat})) * cos(radians(latitude)) *
-//                     cos(radians(longitude) - radians(${hotelLng})) +
-//                     sin(radians(${hotelLat})) * sin(radians(latitude))
-//                   ))) <= 30.0`)
-//               ]
-//             })
-//           }
-//         })
-//         : Promise.resolve([]),
-//
-//       Attraction.findAll({
-//         attributes: [
-//           [literal("id + 10000"), "id"],
-//           "name", "image", "slug",
-//           ["category", "type"],
-//           ["region", "city"],
-//           "latitude", "longitude",
-//           [attractionDistanceLiteral, "distance_km"],
-//           [literal("'walk'"), "transport_type"]
-//         ],
-//         where: {
-//           ...attractionWhere,
-//           ...(hasCoords && {
-//             [Op.and]: [
-//               literal(`6371 * acos(LEAST(1.0, GREATEST(-1.0,
-//                 cos(radians(${hotelLat})) * cos(radians(latitude)) *
-//                 cos(radians(longitude) - radians(${hotelLng})) +
-//                 sin(radians(${hotelLat})) * sin(radians(latitude))
-//               ))) <= 30.0`)
-//             ]
-//           })
-//         }
-//       })
-//     ]);
-//
-//     const combinedPlaces = [
-//       ...landmarks.map(l => l.toJSON()),
-//       ...attractions.map(a => a.toJSON())
-//     ];
-//
-//     const processedPlaces = combinedPlaces.map(place => {
-//       const distance = parseFloat(place.distance_km);
-//
-//       if (distance === 0) {
-//         return {
-//           ...place,
-//           distance_km: null,
-//           duration_min: null
-//         };
-//       }
-//
-//       const duration = place.transport_type === 'drive'
-//         ? Math.round(distance * 1.5)
-//         : Math.round(distance * 12);
-//
-//       return {
-//         ...place,
-//         duration_min: duration === 0 ? 1 : duration
-//       };
-//     });
-//
-//     processedPlaces.sort((a, b) => {
-//       if (a.distance_km && b.distance_km) {
-//         return a.distance_km - b.distance_km;
-//       }
-//       return a.id - b.id;
-//     });
-//
-//     return res.status(200).json({
-//       success: true,
-//       data: processedPlaces
-//     });
-//
-//   } catch (error) {
-//     console.error("Error with Sequelize Universal Places-Only System:", error);
-//     return res.status(500).json({ error: "Internal Server Error" });
-//   }
-// };
-
-
-
 export const getFeaturedAttractions = async (req, res) => {
   try {
     const featuredPlaces = await Attraction.findAll({
@@ -387,7 +151,6 @@ export const getFeaturedAttractions = async (req, res) => {
 };
 
 
-
 export const getAttractionBySlug = async (req, res) => {
   try {
     const { slug } = req.params;
@@ -403,13 +166,11 @@ export const getAttractionBySlug = async (req, res) => {
     const attractionLat = parseFloat(attraction.latitude);
     const attractionLng = parseFloat(attraction.longitude);
 
-    const hotelDistanceLiteral = literal(`
-      ROUND(ST_Distance_Sphere(POINT(lon, lat), POINT(${attractionLng}, ${attractionLat})) / 1000, 1)
-    `);
+    const hotelDistSql = getDistanceSql("lat", "lon", attractionLat, attractionLng);
+    const restaurantDistSql = getDistanceSql("latitude", "longitude", attractionLat, attractionLng);
 
-    const restaurantDistanceLiteral = literal(`
-      ROUND(ST_Distance_Sphere(POINT(longitude, latitude), POINT(${attractionLng}, ${attractionLat})) / 1000, 1)
-    `);
+    const hotelDistanceLiteral = literal(`ROUND(${hotelDistSql}, 1)`);
+    const restaurantDistanceLiteral = literal(`ROUND(${restaurantDistSql}, 1)`);
 
     const [hotels, restaurants] = await Promise.all([
       Hotels.findAll({
@@ -430,7 +191,7 @@ export const getAttractionBySlug = async (req, res) => {
         }],
         where: {
           [Op.and]: [
-            literal(`ST_Distance_Sphere(POINT(lon, lat), POINT(${attractionLng}, ${attractionLat})) <= 30000`)
+            literal(`${hotelDistSql} <= 30`)
           ]
         }
       }),
@@ -445,7 +206,7 @@ export const getAttractionBySlug = async (req, res) => {
         ],
         where: {
           [Op.and]: [
-            literal(`ST_Distance_Sphere(POINT(longitude, latitude), POINT(${attractionLng}, ${attractionLat})) <= 30000`)
+            literal(`${restaurantDistSql} <= 30`)
           ]
         }
       })

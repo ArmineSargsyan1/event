@@ -20,7 +20,6 @@ import * as Models from "./models/index.js";
       Models.Accessibility,
 
       Models.Restaurant,
-
       Models.Booking,
       Models.Reservation,
 
@@ -73,8 +72,9 @@ import * as Models from "./models/index.js";
 
 
     for (const model of list) {
-      // await model.sync({alter: true});
+      await model.sync({alter: true});
       console.log(`${model.name} synced successfully`);
+
 
     }
 

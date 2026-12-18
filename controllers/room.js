@@ -10,10 +10,6 @@ import HotelPhotos from "../models/HotelPhotos.js";
 import moment from "moment";
 
 
-
-/* =========================================================
-   GET ROOMS (USER + FILTER + GEO + PAGINATION)
-========================================================= */
 const isRoomAvailable = async (roomId, checkIn, checkOut) => {
   const conflict = await Booking.findOne({
     where: {
@@ -84,9 +80,7 @@ export const getRooms = async (req, res, next) => {
     if (minPrice) whereOption.price = { ...whereOption.price, [Op.gte]: Number(minPrice) };
     if (maxPrice) whereOption.price = { ...whereOption.price, [Op.lte]: Number(maxPrice) };
 
-    // ==================================================
-    // 1. AVAILABILITY FILTER (SQL LEVEL - NO MORE LOOP QUERIES!)
-    // ==================================================
+
     if (check_in && check_out) {
       const bookedRooms = await Booking.findAll({
         attributes: ["room_id"],
@@ -107,17 +101,12 @@ export const getRooms = async (req, res, next) => {
 
     }
 
-    // ==================================================
-    // 2. ORDERING (DATABASE LEVEL IF POSSIBLE)
-    // ==================================================
     let order = [["id", "ASC"]];
     let optionOrder = undefined;
     if (sort === "price_asc") optionOrder = [["price", "ASC"]];
     if (sort === "price_desc") optionOrder = [["price", "DESC"]];
 
-    // ==================================================
-    // 3. MAIN FETCH & TOTAL COUNT (RUNNING PARALLEL)
-    // ==================================================
+
     const [rooms, totalCount] = await Promise.all([
       Room.findAll({
         where: whereRoom,
@@ -153,9 +142,7 @@ export const getRooms = async (req, res, next) => {
       })
     ]);
 
-    // ==================================================
-    // 4. DATA FORMATTING & PRICE CALCULATION
-    // ==================================================
+
     const formattedRooms = rooms.map((room) => {
       const r = room.toJSON();
 
@@ -328,125 +315,81 @@ export const getSimilarRooms = async (req, res, next) => {
 export const getRoomById = async (req, res) => {
   try {
     const { check_in, check_out } = req.query;
-
-    const nights =
-      check_in && check_out
-        ? dayjs(check_out).diff(dayjs(check_in), "day")
-        : 1;
+    const nights = check_in && check_out ? dayjs(check_out).diff(dayjs(check_in), "day") : 1;
 
     const room = await Room.findByPk(req.params.id, {
       include: [
         { model: Hotels, as: "hotel" },
-        {
-          model: Amenity,
-          as: "amenities",
-          through: { attributes: [] },
-        },
-        {
-          model: RoomOption,
-          as: "options",
-          required: false,
-        },
+        { model: Amenity, as: "amenities", through: { attributes: [] } },
+        { model: RoomOption, as: "options", required: false },
         { model: RoomExtra, as: "extras" },
-        {  model: HotelPhotos,
+        {
+          model: HotelPhotos,
           as: "images",
           attributes: ["id", "path", "category", "is_main"],
           required: false,
-          order: [["sort_order", "ASC"]] },
+          order: [["sort_order", "ASC"]],
+        },
       ],
     });
 
     if (!room) {
-      return res.status(404).json({
-        success: false,
-        message: "Room not found",
-      });
+      return res.status(404).json({ success: false, message: "Room not found" });
     }
 
     const r = room.toJSON();
+    const available = check_in && check_out ? await isRoomAvailable(r.id, check_in, check_out) : true;
 
-    const available =
-      check_in && check_out
-        ? await isRoomAvailable(r.id, check_in, check_out)
-        : true;
+    const rawOptions = r.options || [];
+    const basePrice = Number((rawOptions.find((o) => o.meal_plan === "none") || rawOptions)?.price || 0);
+    const now = dayjs();
 
+    const options = rawOptions.map((opt) => {
+      const mealPlan = opt.meal_plan;
+      const rawPrice = Number(opt.price || 0);
+      const actualPrice = mealPlan !== "none" && rawPrice < basePrice ? basePrice + rawPrice : rawPrice;
+      const modifier = Number(opt.price_modifier || 0);
 
-    const options = (r.options || []).map((opt) => {
-      const priced = calcRoomOptionPrice(opt, nights);
-
-      const now = dayjs();
-      const hasModifier = Number(opt.priceModifier || opt.price_modifier || 0) < 0;
-
-      const discountStart = opt.discountStart || opt.discount_start;
-      const discountEnd = opt.discountEnd || opt.discount_end;
-
-      const isDiscountDateValid =
-        discountStart && discountEnd
-          ? now.isAfter(dayjs(discountStart)) && now.isBefore(dayjs(discountEnd))
+      const isDateValid =
+        opt.discount_start && opt.discount_end
+          ? now.isAfter(opt.discount_start) && now.isBefore(opt.discount_end)
           : true;
 
-      const hasActiveDiscount = hasModifier && isDiscountDateValid;
+      const hasActiveDiscount = modifier < 0 && isDateValid;
+      const priced = calcRoomOptionPrice({ ...opt, price: actualPrice }, nights);
 
-      const basePricePerNight = Number(opt.price || 0);
-      const baseTotalPrice = basePricePerNight * nights;
+      const pricedPerNight = priced.pricePerNight ?? priced.price_per_night ?? actualPrice;
+      const pricedTotal = priced.totalPrice ?? priced.total_price ?? actualPrice * nights;
 
-      const pricedPricePerNight = priced.pricePerNight || priced.price_per_night || basePricePerNight;
-      const pricedTotalPrice = priced.totalPrice || priced.total_price || baseTotalPrice;
+      const pricePerNight = hasActiveDiscount ? pricedPerNight : actualPrice;
+      const totalPrice = hasActiveDiscount ? pricedTotal : actualPrice * nights;
 
-      const finalPricePerNight = hasActiveDiscount ? pricedPricePerNight : basePricePerNight;
-      const finalTotalPrice = hasActiveDiscount ? pricedTotalPrice : baseTotalPrice;
 
       return {
         id: opt.id,
-        roomId: opt.roomId || opt.room_id,
+        roomId: opt.room_id,
         name: opt.name,
-        mealPlan: opt.mealPlan || opt.meal_plan,
-
-        originalPricePerNight: basePricePerNight,
-        originalTotalPrice: baseTotalPrice,
-
-        priceModifier: Number(opt.priceModifier || opt.price_modifier || 0),
-        discountStart: discountStart,
-        discountEnd: discountEnd,
-
-        cancellationType: opt.cancellationType || opt.cancellation_type,
-        freeCancelDays: opt.freeCancelDays || opt.free_cancel_days,
-        cancelTime: opt.cancelTime || opt.cancel_time || "23:59",
-
-        pricePerNight: finalPricePerNight,
-        totalPrice: finalTotalPrice,
-
-        hasActiveDiscount: hasActiveDiscount,
+        mealPlan,
+        addonPrice: mealPlan !== "none" ? rawPrice : 0,
+        originalPricePerNight: actualPrice,
+        originalTotalPrice: actualPrice * nights,
+        priceModifier: modifier,
+        discountStart: opt.discount_start,
+        discountEnd: opt.discount_end,
+        cancellationType: opt.cancellation_type,
+        freeCancelDays: opt.free_cancel_days,
+        cancelTime: opt.cancel_time || "23:59",
+        pricePerNight,
+        totalPrice,
+        hasActiveDiscount,
       };
     });
 
-
-    const lowestPrice =
-      options.length > 0
-        ? Math.min(...options.map((o) => o.total_price))
-        : 0;
-
     const groupedAmenities = (r.amenities || []).reduce((acc, a) => {
       const key = a.category || "Other";
-
-      if (!acc[key]) acc[key] = [];
-
-      acc[key].push({
-        id: a.id,
-        name: a.name,
-        key: a.key,
-      });
-
+      (acc[key] = acc[key] || []).push({ id: a.id, name: a.name, key: a.key });
       return acc;
     }, {});
-
-    const extras = (r.extras || []).map((e) => ({
-      id: e.id,
-      name: e.name,
-      type: e.type,
-      price: Number(e.price || 0),
-    }));
-
 
     return res.json({
       success: true,
@@ -454,34 +397,26 @@ export const getRoomById = async (req, res) => {
         id: r.id,
         hotel_id: r.hotel_id,
         name: r.name,
-
-        room_type: r.roomType || "Standard Room",
+        room_type: r.roomType || r.room_type || "Standard Room",
         size: r.size,
         bed_type: r.bed_type,
         max_guests: r.max_guests,
-
         available,
-
-        lowest_price: lowestPrice,
-
+        lowest_price: options.length ? Math.min(...options.map((o) => o.pricePerNight)) : 0,
         images: r.images || [],
         amenities: r.amenities || [],
         groupedAmenities,
-
-        extras,
+        extras: (r.extras || []).map((e) => ({ id: e.id, name: e.name, type: e.type, price: Number(e.price || 0) })),
         options,
-
         hotel: r.hotel,
       },
     });
   } catch (err) {
     console.error("GET ROOM BY ID ERROR:", err);
-    return res.status(500).json({
-      success: false,
-      message: "Server error",
-    });
+    return res.status(500).json({ success: false, message: "Server error" });
   }
 };
+
 
 
 export const getRoomGallery = async (req, res) => {
@@ -531,10 +466,6 @@ export const getRoomGallery = async (req, res) => {
 
 
 
-
-/* =========================================================
-   ADMIN DASHBOARD STATS
-========================================================= */
 export const getRoomDashboardStats = async (req, res) => {
   try {
     const [statusRows, total, deleted] = await Promise.all([
